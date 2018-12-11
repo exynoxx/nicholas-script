@@ -7,24 +7,48 @@ start
 program: (statement SEMICOLON)+;
 
 statement:
-assign #assignstatement
-| ifstatement#ififstatement
-| returnn#returnstatement
-| call #callstatement;
+  assign        #assignstatement
+| iff           #ifstatement
+| returnn       #returnstatement
+| call          #callstatement
+;
 
 assign:
-VAR ID (COLON TYPE)? EQ binop #assignbinop
-| VAR ID (COLON TYPE)? EQ function #assignfunction
+VAR ID (COLON TYPE)? EQ eval        #assigneval
+| VAR ID (COLON TYPE)? EQ function  #assignfunction
 ;
-binop: value | value sign binop;
+
+iff:
+IF LPAREN binop RPAREN block
+;
+
+returnn:
+RETURN binop
+;
+
+call:
+ID COLON (value|LPAREN binop RPAREN)*
+;
+
+eval:
+binop   #evalbinop
+|call   #evalcall
+;
+
+binop:
+value                  #binopvalue
+| value sign binop     #binopbinop
+;
 sign: (PLUS|MINUS|MULT|DIV|GE|LE|GT|LT);
-function: LPAREN (arg (COMMA arg)*)? RPAREN (COLON TYPE)? ARROW block;
+
+function:
+LPAREN (arg (COMMA arg)*)? RPAREN (COLON TYPE)? ARROW block
+;
 arg:ID COLON TYPE;
-ifstatement: IF LPAREN binop RPAREN block;
+
 block: LBRACKET (statement SEMICOLON)+ RBRACKET;
 value: ID | NUM | STRING;
-returnn: RETURN binop;
-call: ID COLON (value|LPAREN binop RPAREN)*;
+
 
 TYPE: 'int' | 'string';
 STRING: '"' ~('"')* '"';
