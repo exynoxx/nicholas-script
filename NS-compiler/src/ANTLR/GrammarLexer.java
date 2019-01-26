@@ -1,4 +1,4 @@
-package java;// Generated from Grammar.g4 by ANTLR 4.5.3
+package ANTLR;// Generated from Grammar.g4 by ANTLR 4.5.3
 import org.antlr.v4.runtime.Lexer;
 import org.antlr.v4.runtime.CharStream;
 import org.antlr.v4.runtime.*;
@@ -81,7 +81,7 @@ public class GrammarLexer extends Lexer {
 	}
 
 	@Override
-	public String getGrammarFileName() { return "java/Grammar.g4"; }
+	public String getGrammarFileName() { return "ANTLR/Grammar.g4"; }
 
 	@Override
 	public String[] getRuleNames() { return ruleNames; }

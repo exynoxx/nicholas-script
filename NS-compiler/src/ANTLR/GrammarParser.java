@@ -1,4 +1,4 @@
-package java;// Generated from Grammar.g4 by ANTLR 4.5.3
+package ANTLR;// Generated from Grammar.g4 by ANTLR 4.5.3
 import org.antlr.v4.runtime.atn.*;
 import org.antlr.v4.runtime.dfa.DFA;
 import org.antlr.v4.runtime.*;
@@ -75,7 +75,7 @@ public class GrammarParser extends Parser {
 	}
 
 	@Override
-	public String getGrammarFileName() { return "java/Grammar.g4"; }
+	public String getGrammarFileName() { return "ANTLR/Grammar.g4"; }
 
 	@Override
 	public String[] getRuleNames() { return ruleNames; }
