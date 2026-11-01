@@ -103,13 +103,13 @@ let fuseChains (prog: S list) : S list =
     let bump (d: Dictionary<string, int>) n = d.[n] <- (match d.TryGetValue n with | true, c -> c + 1 | _ -> 1)
     let inFns = HashSet<string>() // assigned inside some block: a user call may change them
     let target s = match s with Assign(n, _) | SetIdx({ k = Var n }, _, _) -> Some n | _ -> None
-    visitSS
+    prog |> List.iter (iterS
         (fun e ->
             match e.k with
             | Var n -> bump uses n
-            | Fn(_, body) -> visitSS ignore (fun s -> target s |> Option.iter (inFns.Add >> ignore)) body
+            | Fn(_, body) -> body |> List.iter (iterS ignore (fun s -> target s |> Option.iter (inFns.Add >> ignore)))
             | _ -> ())
-        (function Assign(n, _) -> bump assigns n | _ -> ()) prog
+        (function Assign(n, _) -> bump assigns n | _ -> ()))
     let user (f: string) = "'?!".Contains f.[0] && assigns.ContainsKey(f.Substring 1)
     let pureCall (f: string) =
         if "'?!".Contains f.[0] then
@@ -119,23 +119,23 @@ let fuseChains (prog: S list) : S list =
     let local (n: string) = n.Contains '%' || n.Contains '\''
     let pureE (e: E) =
         let mutable ok = true
-        visitE (fun x -> match x.k with Call(f, _) when not (pureCall f) -> ok <- false | _ -> ())
-               (fun s -> match target s with Some n when not (local n) -> ok <- false | _ -> ()) e |> ignore
+        iterE (fun x -> match x.k with Call(f, _) when not (pureCall f) -> ok <- false | _ -> ())
+              (fun s -> match target s with Some n when not (local n) -> ok <- false | _ -> ()) e
         ok
     let freeVars (e: E) =
         let vs = HashSet<string>()
-        visitE (fun x -> match x.k with Var n -> vs.Add n |> ignore | _ -> ()) ignore e |> ignore
+        iterE (fun x -> match x.k with Var n -> vs.Add n |> ignore | _ -> ()) ignore e
         vs
     // s may run before its use of the chain: it must not change what the chain reads
     let safe (s: S) (fv: HashSet<string>) =
         let mutable ok = true
         let calls = fv.Overlaps inFns
-        visitSS (fun x ->
+        iterS (fun x ->
                     match x.k with
                     | Call(f, _) when user f && calls -> ok <- false
                     | Call(f, args) when not (pureCall f) && args |> List.exists (fun a -> fv.Overlaps(freeVars a)) -> ok <- false
                     | _ -> ())
-                (fun s -> match target s with Some n when fv.Contains n -> ok <- false | _ -> ()) [ s ]
+              (fun s -> match target s with Some n when fv.Contains n -> ok <- false | _ -> ()) s
         ok
     // replaces the one `a` in s if it is evaluated once (not in a loop body, a block or match arms) and not
     // written through (`a@0 = 5` must not write into the chain's source)
@@ -144,8 +144,8 @@ let fuseChains (prog: S list) : S list =
         let rec e (x: E) =
             match x.k with
             | Var n when n = a -> did <- true; chain
-            | Iter it -> rebuild x (Iter { it with src = e it.src })
-            | Call(f, sub :: rest) when perElement.Contains f -> rebuild x (Call(f, e sub :: rest))
+            | Iter it -> { x with k = Iter { it with src = e it.src } }
+            | Call(f, sub :: rest) when perElement.Contains f -> { x with k = Call(f, e sub :: rest) }
             | Fn _ -> x
             | _ -> mapE e ss x
         and st s =

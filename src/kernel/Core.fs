@@ -74,6 +74,45 @@ let at (e: E) = e.pos.Value
 /// e placed at p (unchanged when p is unknown).
 let atPos (p: (int * int) option) (e: E) = match p with Some(l, c) -> { e with pos = Pos(l, c) } | None -> e
 
+// ---------- traversal (shared by desugar passes, features and the optimiser) ----------
+
+/// e with f on each direct subexpression and fs on each nested statement list (a loop's body and post, a block's
+/// body, a group's statements).
+let mapE (f: E -> E) (fs: S list -> S list) (e: E) : E =
+    let k =
+        match e.k with
+        | Arr xs -> Arr(List.map f xs)
+        | Bin(op, a, b) -> Bin(op, f a, f b)
+        | If(c, a, b) -> If(f c, f a, f b)
+        | Call(g, xs) -> Call(g, List.map f xs)
+        | UserCall(g, xs) -> UserCall(g, List.map f xs)
+        | StdCall(sg, xs) -> StdCall(sg, List.map f xs)
+        | Index(x, i) -> Index(f x, f i)
+        | Iter it -> Iter { it with src = f it.src; body = fs it.body; post = fs it.post }
+        | Fn(id, body) -> Fn(id, fs body)
+        | Conv x -> Conv(f x)
+        | Seq(ss, x) -> Seq(fs ss, f x)
+        | k -> k
+    { e with k = k }
+
+/// The same for one statement's expressions; a loop body goes through `fs`.
+let mapS (f: E -> E) (fs: S list -> S list) (s: S) : S =
+    match s with
+    | Line _ -> s
+    | Do e -> Do(f e)
+    | Assign(u, e) -> Assign(u, f e)
+    | SetIdx(x, i, v) -> SetIdx(f x, f i, f v)
+    | While(c, b) -> While(f c, fs b)
+
+/// Calls `fe` on every expression and `fs` on every statement nested in `e` (parents first).
+let rec iterE (fe: E -> unit) (fs: S -> unit) (e: E) =
+    fe e
+    mapE (fun x -> iterE fe fs x; x) (fun ss -> List.iter (iterS fe fs) ss; ss) e |> ignore
+
+and iterS fe fs (s: S) =
+    fs s
+    mapS (fun x -> iterE fe fs x; x) (fun ss -> List.iter (iterS fe fs) ss; ss) s |> ignore
+
 /// Calls whose arguments after the first run per element or in their own scope (a match's arms): passes that
 /// move code into a call's arguments only touch the first one.
 let perElement = System.Collections.Generic.HashSet<string>()

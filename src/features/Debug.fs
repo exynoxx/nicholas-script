@@ -6,21 +6,7 @@ open Core
 open Typer
 
 /// Debug mode: after every assignment to a user variable, `println:"line: x = "+x`.
-let rec private debugE (e: E) : E =
-    let d = debugE
-    let k =
-        match e.k with
-        | Arr xs -> Arr(List.map d xs)
-        | Bin(op, a, b) -> Bin(op, d a, d b)
-        | If(c, a, b) -> If(d c, d a, d b)
-        | Call(f, args) -> Call(f, List.map d args)
-        | Index(x, i) -> Index(d x, d i)
-        | Iter it -> Iter { it with src = d it.src; body = debugSS it.body }
-        | Fn(id, body) -> Fn(id, debugSS body)
-        | Conv x -> Conv(d x)
-        | Seq(ss, x) -> Seq(debugSS ss, d x)
-        | k -> k
-    { e with k = k }
+let rec private debugE (e: E) : E = mapE debugE debugSS e
 
 and private debugSS (ss: S list) : S list =
     // a block's parameter copies come before its first line marker

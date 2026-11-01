@@ -42,10 +42,10 @@ let inlineRanges (prog: S list) : S list =
         | Iter({ src = { k = Var n } } as it) when bounds.ContainsKey n ->
             let lo, hi = bounds.[n]
             let src = mk (Call("range", [ mk (Var lo); mk (Var hi) ]))
-            mapE rwE rwSS (rebuild e (Iter { it with src = src }))
+            mapE rwE rwSS { e with k = Iter { it with src = src } }
         | Call("len", [ { k = Var n } ]) when bounds.ContainsKey n ->
             let lo, hi = bounds.[n]
-            rebuild e (Call("len", [ mk (Call("range", [ mk (Var lo); mk (Var hi) ])) ]))
+            { e with k = Call("len", [ mk (Call("range", [ mk (Var lo); mk (Var hi) ])) ]) }
         | _ -> mapE rwE rwSS e
     and rwSS ss =
         ss |> List.collect (fun s ->

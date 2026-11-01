@@ -29,10 +29,10 @@ let spreadBlock id =
         let rec e (x: E) =
             match x.k with
             | Var n when n.Length > 1 && n.[0] = '_' && Seq.forall System.Char.IsDigit n.[1..] ->
-                Desugar.rebuild x (Index(mk (Var "_1"), mk (Int(int64 n.[1..] - 1L))))
+                { x with k = Index(mk (Var "_1"), mk (Int(int64 n.[1..] - 1L))) }
             | Fn _ -> x
-            | _ -> Desugar.mapE e ss x
-        and ss body = List.map (Desugar.mapS e ss) body
+            | _ -> mapE e ss x
+        and ss body = List.map (mapS e ss) body
         let w = Desugar.freshId ()
         fnDefs.[w] <- (ss body, fr)
         Desugar.arity.[w] <- 1
@@ -129,7 +129,7 @@ let private intercept (e: E) =
     match e.k with
     | Fn(id, body) ->
         fnDefs.[id] <- (body, cur)
-        Some(typed e.k (TFn id))
+        Some(typed (Fn(id, [])) (TFn id)) // its body is typed per instance, from fnDefs
     // bare `f` calls a block without parameters
     | Var name ->
         match blockId name with

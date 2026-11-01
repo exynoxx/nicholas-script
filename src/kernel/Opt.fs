@@ -1,6 +1,6 @@
 /// Stage 5.5: typed core -> typed core. The optimiser kernel: effect analysis of every function instance (what
-/// calling it reads, writes, mutates, whether it has effects or may fail), the traversal helpers the passes share,
-/// and the pass registry. Each pass lives in `features/opt/` and is added to `passes`; `run` analyses the program
+/// calling it reads, writes, mutates, whether it has effects or may fail), helpers the passes share (the traversal
+/// is `Core.mapE`/`iterE`), and the pass registry. Each pass lives in `features/opt/` and is added to `passes`; `run` analyses the program
 /// once, then runs every registered pass in `order`.
 module Opt
 
@@ -86,52 +86,6 @@ let rec containsCall (e: E) =
     | If(a, b, c) -> containsCall a || containsCall b || containsCall c
     | Conv x -> containsCall x
     | _ -> false
-
-/// Rebuilds `e` with `f` applied to each direct child expression and `fs` to a Seq's statements.
-let mapE (f: E -> E) (fs: S list -> S list) (e: E) : E =
-    let k =
-        match e.k with
-        | Arr xs -> Arr(List.map f xs)
-        | Bin(op, a, b) -> Bin(op, f a, f b)
-        | If(a, b, c) -> If(f a, f b, f c)
-        | Call(g, xs) -> Call(g, List.map f xs)
-        | UserCall(g, xs) -> UserCall(g, List.map f xs)
-        | StdCall(sg, xs) -> StdCall(sg, List.map f xs)
-        | Index(a, b) -> Index(f a, f b)
-        | Conv x -> Conv(f x)
-        | Seq(ss, x) -> Seq(fs ss, f x)
-        | k -> k
-    { e with k = k }
-
-/// The same for one statement's expressions; a loop body goes through `fs`.
-let mapS (f: E -> E) (fs: S list -> S list) (s: S) : S =
-    match s with
-    | Line _ -> s
-    | Do e -> Do(f e)
-    | Assign(u, e) -> Assign(u, f e)
-    | SetIdx(x, i, v) -> SetIdx(f x, f i, f v)
-    | While(c, b) -> While(f c, fs b)
-
-/// Calls `fe` on every expression and `fs` on every statement nested in `e`.
-let rec iterE (fe: E -> unit) (fs: S -> unit) (e: E) =
-    fe e
-    let go = iterE fe fs
-    match e.k with
-    | Arr xs | Call(_, xs) | UserCall(_, xs) | StdCall(_, xs) -> List.iter go xs
-    | Bin(_, a, b) | Index(a, b) -> go a; go b
-    | If(a, b, c) -> go a; go b; go c
-    | Conv x -> go x
-    | Seq(ss, x) -> List.iter (iterS fe fs) ss; go x
-    | _ -> ()
-
-and iterS fe fs (s: S) =
-    fs s
-    match s with
-    | Do e | Assign(_, e) -> iterE fe fs e
-    | SetIdx(a, b, c) -> List.iter (iterE fe fs) [ a; b; c ]
-    | While(c, b) -> iterE fe fs c; List.iter (iterS fe fs) b
-    | Line _ -> ()
-
 
 let exprKey (e: E) = showE e + ":" + showTy e.t
 

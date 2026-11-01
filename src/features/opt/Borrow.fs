@@ -15,7 +15,6 @@ let private inferBorrows (cx: Ctx) (insts: Typer.Inst list) =
         let s = newSum ()
         List.iter (sumS cx s) i.body
         sumE cx s i.result
-        sumE cx s i.result
         let ext = cx.info.[i.name]
         i.borrowed.Clear()
         if ext.writes.Count = 0 && not ext.refWrite then

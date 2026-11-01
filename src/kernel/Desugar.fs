@@ -277,42 +277,6 @@ and private stmt1 env (s: Stmt) : S list =
 
 let mutable debug = false
 
-/// e with kind k, keeping e's source position (for error columns).
-let rebuild (e: E) (k: K) = { e with k = k }
-
-/// e with f on each direct subexpression and fs on each nested statement list.
-let mapE (f: E -> E) (fs: S list -> S list) (e: E) : E =
-    let k =
-        match e.k with
-        | Arr xs -> Arr(List.map f xs)
-        | Bin(op, a, b) -> Bin(op, f a, f b)
-        | If(c, a, b) -> If(f c, f a, f b)
-        | Call(g, xs) -> Call(g, List.map f xs)
-        | Index(x, i) -> Index(f x, f i)
-        | Iter it -> Iter { it with src = f it.src; body = fs it.body; post = fs it.post }
-        | Fn(id, body) -> Fn(id, fs body)
-        | Conv x -> Conv(f x)
-        | Seq(ss, x) -> Seq(fs ss, f x)
-        | k -> k
-    rebuild e k
-
-let mapS (f: E -> E) (fs: S list -> S list) (s: S) : S =
-    match s with
-    | Assign(n, e) -> Assign(n, f e)
-    | SetIdx(x, i, v) -> SetIdx(f x, f i, f v)
-    | While(c, body) -> While(f c, fs body)
-    | Do e -> Do(f e)
-    | Line _ -> s
-
-/// Calls fe on every expression and fs on every statement nested in ss / e.
-let rec visitSS (fe: E -> unit) (fs: S -> unit) (ss: S list) =
-    for s in ss do
-        fs s
-        mapS (visitE fe fs) (fun b -> visitSS fe fs b; b) s |> ignore
-and visitE fe fs (e: E) : E =
-    fe e
-    mapE (visitE fe fs) (fun b -> visitSS fe fs b; b) e
-
 /// Whole-program core passes, run in order after desugaring: (order, name, pass).
 let passes = ResizeArray<int * string * (S list -> S list)>()
 
