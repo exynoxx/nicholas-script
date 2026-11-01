@@ -480,6 +480,25 @@ and typeStmts (ss: S list) =
 
 // ---------- program ----------
 
+/// Holes still unbound once the whole program is typed (an empty literal nothing fixed, as in `[].prod`) become int,
+/// so no later stage sees an unknown type.
+let private defaultHoles (main: S list) (insts: Inst list) =
+    let rec fix t =
+        match t with
+        | THole r -> (match r.Value with Some t -> fix t | None -> r.Value <- Some TInt)
+        | TArr x -> fix x
+        | TMap(a, b) -> fix a; fix b
+        | TCon(_, ts) | TTup ts -> List.iter fix ts
+        | _ -> ()
+    let fe (e: E) = fix e.t
+    List.iter (iterS fe ignore) main
+    for i in insts do
+        List.iter (iterS fe ignore) i.body
+        iterE fe ignore i.result
+        fix i.ret
+        for _, t in i.parms do fix t
+    for t in varTy.Values do fix t
+
 let check (prog: S list) : Program =
     hovers.Clear(); varTy.Clear(); globals.Clear(); global0.vars.Clear(); freshTemps.Clear()
     emptyEls.Clear(); countedLoops.Clear(); inBounds.Clear()
@@ -487,7 +506,9 @@ let check (prog: S list) : Program =
     cur <- global0
     let main = typeStmts prog
     let main = (prologue |> Seq.collect (fun f -> f ()) |> List.ofSeq) @ main
+    let insts = instances ()
+    defaultHoles main insts
     { main = main
       globals = globals |> Seq.map (fun g -> g, varTy.[g]) |> List.ofSeq
-      insts = instances ()
+      insts = insts
       varTy = varTy }
