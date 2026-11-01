@@ -5,6 +5,7 @@ module Typer
 open System.Collections.Generic
 open Ast
 open Core
+open Own
 
 type Frame = { parent: Frame option; vars: Dictionary<string, string>; inst: Inst option }
 
@@ -60,8 +61,6 @@ let bins = ResizeArray<string -> bool -> E -> E -> E option>()
 let indexers = ResizeArray<E -> E -> E option>()
 /// `x@i = v` (typed operands), by the type of x.
 let setIndexers = ResizeArray<E -> E -> E -> S option>()
-/// Is a primitive call's result a fresh array nothing else references? By name; the kernel's default is yes.
-let freshness = Dictionary<string, E -> bool>()
 /// `u = e` (typed, u the variable's unique name) rewritten as another statement (`x = append(x, v)` -> push).
 let assignRewrites = ResizeArray<string -> E -> S option>()
 /// A function body rewritten before it is typed: block id, argument count, body (`memo` caches it).
@@ -155,38 +154,6 @@ let castName t =
     | TStr -> "str"
     | TBool -> "bool"
     | t -> err ($"no conversion to {showT t}")
-
-/// Generated temporaries (`%` in the name) whose every assignment so far stored a fresh array; a group
-/// (a lowered loop) yielding one hands it over.
-let private freshTemps = Dictionary<string, bool>()
-
-/// Does `e` build a new array that nothing else references? Variables, elements of containers (and
-/// branches or groups yielding one) are shared; a slice or stdlib result of nested arrays shares the inner
-/// arrays of its arguments, unless those are fresh themselves.
-let rec fresh (e: E) =
-    let nested = match resolve e.t with TArr el -> (match resolve el with TArr _ -> true | _ -> false) | _ -> false
-    let freshArg (a: E) = match a.k, resolve a.t with Desc, _ | BlockRef _, _ -> true | _, TArr _ -> fresh a | _, t -> isScalar t
-    match e.k with
-    | Seq(_, { k = Var u }) -> (match freshTemps.TryGetValue u with | true, f -> f | _ -> false) // a group's own result
-    | Var _ | Index _ -> false
-    | Call(f, _) when freshness.ContainsKey f -> freshness.[f] e
-    | StdCall(sg, args) -> (match sg.ret with Stdlib.SVar _ -> false | _ -> true) && (not nested || List.forall freshArg args)
-    | If(_, a, b) -> fresh a && fresh b
-    | Seq(_, x) -> fresh x
-    | _ -> true
-
-/// Arrays are values: copy when an array that is not fresh is stored somewhere else (only the branches
-/// that need it); `local` variables die here, so they are handed over.
-let rec ownIn (local: string -> bool) (e: E) =
-    match resolve e.t, e.k with
-    | TArr _, _ when fresh e -> e
-    | TArr _, Var u when local u -> e
-    | TArr _, If(c, a, b) -> typed (If(c, ownIn local a, ownIn local b)) e.t
-    | TArr _, Seq(ss, x) -> typed (Seq(ss, ownIn local x)) e.t
-    | TArr _, _ -> typed (Call("copy", [ e ])) e.t
-    | _ -> e
-
-let own = ownIn (fun _ -> false)
 
 let rec tryConv (e: E) (ty: Ty) : E option =
     let a, b = resolve e.t, resolve ty

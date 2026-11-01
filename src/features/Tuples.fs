@@ -4,6 +4,7 @@ module Features.Tuples
 
 open Core
 open Typer
+open Own
 
 let private index (x: E) (i: E) =
     match resolve x.t with

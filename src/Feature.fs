@@ -109,7 +109,7 @@ let register (f: Feature) =
     Typer.bins.AddRange f.bin
     Typer.indexers.AddRange f.index
     Typer.setIndexers.AddRange f.setIndex
-    List.iter (once Typer.freshness "freshness of") f.freshness
+    List.iter (once Own.freshness "freshness of") f.freshness
     Typer.assignRewrites.AddRange f.assignRewrite
     Typer.bodyRewrites.AddRange f.bodyRewrite
     Typer.noSpread.AddRange f.noSpread

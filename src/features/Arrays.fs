@@ -6,6 +6,7 @@ module Features.Arrays
 open Ast
 open Core
 open Typer
+open Own
 
 let private v n = mk (Var n)
 let private call f args = mk (Call(f, args))

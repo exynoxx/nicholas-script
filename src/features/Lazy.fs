@@ -10,6 +10,7 @@ open Core
 open Typer
 open Features.Functions
 open Features
+open Own
 
 /// `lazy` functions (block ids), and the sink-passing version of each (see `sinkBody`) per argument count.
 let private lazyFns = HashSet<int>()

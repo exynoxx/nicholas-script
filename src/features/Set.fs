@@ -5,6 +5,7 @@ module Features.Set
 open Ast
 open Core
 open Typer
+open Own
 
 let private isSet t = match resolve t with TCon("set", _) -> true | _ -> false
 

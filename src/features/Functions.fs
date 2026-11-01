@@ -9,6 +9,7 @@ open System.Collections.Generic
 open Ast
 open Core
 open Typer
+open Own
 
 /// Block id -> its body and the frame it was defined in.
 let fnDefs = Dictionary<int, S list * Frame>()

@@ -8,6 +8,7 @@ module Features.Opt.Cse
 open Core
 open Typer
 open Opt
+open Own
 
 type private Avail = { var: string; reads: Set<string>; refs: bool }
 

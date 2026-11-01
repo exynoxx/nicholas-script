@@ -4,6 +4,7 @@ module Features.Maps
 
 open Core
 open Typer
+open Own
 
 let private bins op (_: bool) (a: E) (b: E) =
     match op, resolve a.t with

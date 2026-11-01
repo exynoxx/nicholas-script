@@ -20,6 +20,7 @@
     <Compile Include="kernel/Lexer.fs" />
     <Compile Include="kernel/Parser.fs" />
     <Compile Include="kernel/Core.fs" />
+    <Compile Include="kernel/Own.fs" />
     <Compile Include="kernel/Desugar.fs" />
     <Compile Include="kernel/Typer.fs" />
     <Compile Include="kernel/Opt.fs" />

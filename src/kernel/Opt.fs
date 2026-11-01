@@ -89,13 +89,6 @@ let rec containsCall (e: E) =
 
 let exprKey (e: E) = showE e + ":" + showTy e.t
 
-/// A read of `u`; arrays are values, so every use gets its own copy, as `own` does for `x = u`.
-let useVar (u: string) (t: Ty) =
-    let v = typed (Var u) t
-    match resolve t with
-    | TArr _ -> typed (Call("copy", [ v ])) t
-    | _ -> v
-
 /// Names for hoisted values (`licm%n`, `sat%n`).
 let mutable tmpCount = 0
 let freshTmp (prefix: string) = tmpCount <- tmpCount + 1; $"{prefix}%%{tmpCount}"

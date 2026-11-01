@@ -14,6 +14,7 @@ open System.Collections.Generic
 open Core
 open Typer
 open Opt
+open Own
 
 let private licm (cx: Ctx) (cond: E) (body: S list) : S list =
     let loop = newSum ()

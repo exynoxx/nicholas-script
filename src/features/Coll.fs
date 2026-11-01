@@ -8,6 +8,7 @@ open System
 open Ast
 open Core
 open Typer
+open Own
 
 /// Collection kinds (TCon names) built by `K:xs` and grown with `+` / `++`.
 let kinds = System.Collections.Generic.HashSet<string>()

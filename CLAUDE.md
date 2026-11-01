@@ -36,7 +36,7 @@ a `Feature.Feature` record (`src/Feature.fs`) filling the hooks it needs, regist
 | — | `Ast.fs` | features produce `EExt(name, operands, blocks)` (or existing nodes) |
 | 3 | `Desugar.fs` | `desugar` per `EExt` name (gets a `Desugar.Api`), `corePasses` (whole program), `perElement` |
 | — | `Core.fs` | `Ty.TCon(name, args)` for feature types (`types`: show + runtime descriptor) |
-| 4 | `Typer.fs` | `intercept` (untyped nodes), `prims` (typed calls by name), `bin`, `index`, `freshness`, `assignRewrite`, `bodyRewrite`, `noSpread`, `fixerExempt`, `prologue`, `reset`; the typer's functions are public |
+| 4 | `Typer.fs`, `Own.fs` | `intercept` (untyped nodes), `prims` (typed calls by name), `bin`, `index`, `freshness` (Own: array copies), `assignRewrite`, `bodyRewrite`, `noSpread`, `fixerExempt`, `prologue`, `reset`; the typer's functions are public |
 | 4b | `Opt.fs` | `effects` of primitives, `optPasses` (`Opt.Pass`) |
 | 5 | `Repr.fs` | (descriptors via `types`) |
 | 6 | `Codegen.fs` | `llvm` per primitive (gets a `Codegen.Api`), `llvmRaw`, `kept` |
