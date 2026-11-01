@@ -6,8 +6,8 @@ exception CompileError of int * int * string
 let fail line msg = raise (CompileError(line, 0, msg))
 let failAt line col msg = raise (CompileError(line, col, msg))
 
-/// Source (line, column) of AST and core nodes, by reference: the parser marks nodes, desugar copies the marks
-/// to the core nodes it builds, and the typer reports its errors there.
+/// Source (line, column) of AST nodes, by reference: the parser marks nodes and desugar copies the marks into the
+/// core nodes it builds (`Core.E.pos`), where the typer reports its errors.
 let private positions = System.Runtime.CompilerServices.ConditionalWeakTable<obj, int * int>()
 let setPos (x: obj) (p: int * int) = positions.AddOrUpdate(x, p)
 let posOf (x: obj) = match positions.TryGetValue x with | true, p -> Some p | _ -> None

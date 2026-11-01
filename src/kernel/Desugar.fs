@@ -91,9 +91,7 @@ let ext = Dictionary<string, Api -> Env -> Expr list -> Stmt list list -> E>()
 /// `env` renames the implicit names `_ @ $` to the variables of the innermost block.
 /// The core node keeps the source position of the AST node, for typer errors.
 let rec private expr (env: Map<string, string>) (e: Expr) : E =
-    let c = exprAt env e
-    posOf e |> Option.iter (setPos c)
-    c
+    exprAt env e |> atPos (posOf e)
 
 and private exprAt (env: Map<string, string>) (e: Expr) : E =
     let ex = expr env
@@ -260,8 +258,7 @@ and private stmt1 env (s: Stmt) : S list =
     | SAssign([ lv ], [ e ]) -> assign lv (ex e)
     | SAssign(lvs, [ e ]) ->
         // the typer checks the value has as many parts as there are names
-        let t, value = fresh "t", mk (Call("destructure", [ ex e; mk (Int(int64 lvs.Length)) ]))
-        posOf e |> Option.iter (setPos value)
+        let t, value = fresh "t", atPos (posOf e) (mk (Call("destructure", [ ex e; mk (Int(int64 lvs.Length)) ])))
         Assign(t, value) ::(lvs |> List.mapi (fun i lv -> assign lv (mk (Index(mk (Var t), mk (Int(int64 i)))))) |> List.concat)
     | SAssign(lvs, es) when lvs.Length = es.Length ->
         let temps = es |> List.map (fun _ -> fresh "t")
@@ -281,10 +278,7 @@ and private stmt1 env (s: Stmt) : S list =
 let mutable debug = false
 
 /// e with kind k, keeping e's source position (for error columns).
-let rebuild (e: E) (k: K) =
-    let r = { e with k = k }
-    posOf e |> Option.iter (setPos r)
-    r
+let rebuild (e: E) (k: K) = { e with k = k }
 
 /// e with f on each direct subexpression and fs on each nested statement list.
 let mapE (f: E -> E) (fs: S list -> S list) (e: E) : E =

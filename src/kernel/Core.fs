@@ -24,7 +24,19 @@ let rec resolve t =
         | None -> t
     | _ -> t
 
-type E = { k: K; t: Ty }
+/// A core node's source (line, column), kept by `{ e with .. }`; line 0 = unknown. Equal to every other position,
+/// so it never changes how passes compare nodes.
+[<Sealed>]
+type Pos(line: int, col: int) =
+    member _.Value = if line = 0 then None else Some(line, col)
+    override _.Equals _ = true
+    override _.GetHashCode() = 0
+    interface System.IComparable with
+        member _.CompareTo _ = 0
+
+let noPos = Pos(0, 0)
+
+type E = { k: K; t: Ty; pos: Pos }
 
 and K =
     | Int of int64
@@ -55,7 +67,12 @@ and S =
     | Do of E
     | Line of int
 
-let mk k = { k = k; t = TUnk }
+let mk k = { k = k; t = TUnk; pos = noPos }
+let typed k t = { k = k; t = t; pos = noPos }
+/// e's source position, if known.
+let at (e: E) = e.pos.Value
+/// e placed at p (unchanged when p is unknown).
+let atPos (p: (int * int) option) (e: E) = match p with Some(l, c) -> { e with pos = Pos(l, c) } | None -> e
 
 /// Calls whose arguments after the first run per element or in their own scope (a match's arms): passes that
 /// move code into a call's arguments only touch the first one.

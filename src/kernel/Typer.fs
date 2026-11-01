@@ -92,7 +92,6 @@ let rec holeIn (h: Ty) (t: Ty) =
     | _, TCon(_, ts) -> List.exists (holeIn h) ts
     | _, TTup ts -> List.exists (holeIn h) ts
     | _ -> false
-let typed k t = { k = k; t = t }
 /// A type as errors show it: a block is "a block", not its internal fn<id>.
 let showT t = match resolve t with TFn _ -> "a block" | t -> showTy t
 /// The type of e, prefixed by the user variable it reads (`'xs' ([int])`), for errors.
@@ -229,7 +228,7 @@ and value (x: E) : E =
 and typeE (e: E) : E =
     if e.t <> TUnk then e
     else
-        match posOf e with
+        match at e with
         | Some(l, c) ->
             let saved = line, col
             line <- l
@@ -255,7 +254,7 @@ and typeAt (e: E) : E =
                 | THole _ as h, (true, src) when (lookup src).IsSome -> unify h (typeE (mk (Var src))).t |> ignore
                 | _ -> ()
                 let t = resolve varTy.[u]
-                posOf e |> Option.iter (fun (l, c) -> hovers.Add(l, c, name.Split([| '\''; '%' |]).[0], t))
+                at e |> Option.iter (fun (l, c) -> hovers.Add(l, c, name.Split([| '\''; '%' |]).[0], t))
                 typed (Var u) t
             | None when name = "true" || name = "false" -> err ($"undefined variable '{name}': booleans are T and F")
             | None ->
@@ -482,7 +481,7 @@ and typeStmt (s: S) : S =
         let e = typeE e0
         inPlace <- saved
         let generated = name.Contains '%'
-        if not generated then posOf e0 |> Option.iter (fun (l, _) -> hovers.Add(l, 0, name.Split('\'').[0], e.t))
+        if not generated then at e0 |> Option.iter (fun (l, _) -> hovers.Add(l, 0, name.Split('\'').[0], e.t))
         let store u (e: E) =
             if generated then freshTemps.[u] <- (match freshTemps.TryGetValue u with | true, f -> f | _ -> true) && fresh e
             Assign(u, if generated then e else own e)
@@ -500,7 +499,7 @@ and typeStmt (s: S) : S =
                     | None when generated -> store u (conv e t)
                     | None ->
                         // a variable keeps the type of its first assignment; point at the new value
-                        posOf e0 |> Option.iter (fun (l, c) -> line <- l; col <- c)
+                        at e0 |> Option.iter (fun (l, c) -> line <- l; col <- c)
                         err ($"'{name.Split('\'').[0]}' holds {showT t} (from its first assignment), so it can't be assigned {showT et}")
         | None -> store (declare cur name e.t) e
 

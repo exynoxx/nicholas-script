@@ -132,7 +132,6 @@ and iterS fe fs (s: S) =
     | While(c, b) -> iterE fe fs c; List.iter (iterS fe fs) b
     | Line _ -> ()
 
-let typed k t = { k = k; t = t }
 
 let exprKey (e: E) = showE e + ":" + showTy e.t
 
