@@ -125,8 +125,7 @@ and private exprAt (env: Map<string, string>) (e: Expr) : E =
     | EUn(op, x) -> call (match op with "-" -> "neg" | "!" -> "not" | "!b" -> "notbool" | _ -> "len") [ x ]
     | ETern(c, a, b) -> mk (If(ex c, ex a, ex b))
     | ECall(f, _) when f = callMark + "ret" -> fail line "ret: only as a statement of a block, `ret: v` or `cond ? ret: v`"
-    | ECall(f, args) when f.StartsWith callMark || f.StartsWith nameMark || f.StartsWith negMark -> // a block param may shadow the function
-        let n = f.Substring 1
+    | ECall(Marked(_, n) as f, args) -> // a block param may shadow the function
         call (f.Substring(0, 1) + defaultArg (Map.tryFind n env) n) args
     | ECall(f, args) -> call f args
     | EIndex(x, ERange(a, b)) -> call "slice" [ x; a; b ]

@@ -18,8 +18,8 @@ let private lazySinks = Dictionary<int * int, int>()
 /// `f:args` with f a `lazy` function: Some(block id, f, args).
 let lazyCall (e: E) =
     match e.k with
-    | Call(name, args) when not (name.StartsWith nameMark || name.StartsWith negMark) ->
-        let f = if name.StartsWith callMark then name.Substring 1 else name
+    | Call((Marked(CallMark, _) | Unmarked as name), args) ->
+        let f = match name with Marked(_, f) -> f | f -> f
         match lookup f |> Option.map (fun u -> resolve varTy.[u]) with
         | Some(TFn id) when lazyFns.Contains id -> Some(id, f, args)
         | _ -> None

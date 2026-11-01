@@ -135,7 +135,7 @@ let private intercept (e: E) =
         match blockId name with
         | Some id when (match Desugar.arity.TryGetValue id with | true, 0 -> true | _ -> false) -> Some(userCall id [])
         | _ -> None
-    | Call(name, args) when not (name.StartsWith callMark || name.StartsWith nameMark || name.StartsWith negMark) ->
+    | Call((Unmarked as name), args) ->
         match blockId name with
         | Some id ->
             // as many arguments as the block reads, but one is always allowed: a block without `_` is called as `f:0`

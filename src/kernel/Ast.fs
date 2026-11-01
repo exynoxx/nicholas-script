@@ -44,6 +44,17 @@ let didYouMean (name: string) (candidates: seq<string>) =
 /// `'f` is `f:args` (a non-function variable `f` makes it an error), `?f` a bare name (`x{f}`, `read`: the variable wins),
 /// `!f` the negated function `!f` whose one argument is the block `{!f:_}` (a variable `f` makes it a plain `!f`).
 let callMark, nameMark, negMark = "'", "?", "!"
+type Mark = CallMark | NameMark | NegMark
+/// A marked call name, decoded: `Marked(mark, f)`.
+let (|Marked|_|) (name: string) =
+    if name.Length < 2 then None
+    else
+        match name.[0] with
+        | '\'' -> Some(CallMark, name.Substring 1)
+        | '?' -> Some(NameMark, name.Substring 1)
+        | '!' -> Some(NegMark, name.Substring 1)
+        | _ -> None
+let (|Unmarked|_|) (name: string) = match name with Marked _ -> None | _ -> Some()
 
 type Part =
     | Lit of string

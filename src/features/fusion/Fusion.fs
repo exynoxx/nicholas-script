@@ -110,12 +110,11 @@ let fuseChains (prog: S list) : S list =
             | Fn(_, body) -> body |> List.iter (iterS ignore (fun s -> target s |> Option.iter (inFns.Add >> ignore)))
             | _ -> ())
         (function Assign(n, _) -> bump assigns n | _ -> ()))
-    let user (f: string) = "'?!".Contains f.[0] && assigns.ContainsKey(f.Substring 1)
+    let user (f: string) = match f with Marked(_, g) -> assigns.ContainsKey g | _ -> false
     let pureCall (f: string) =
-        if "'?!".Contains f.[0] then
-            let g = f.Substring 1
-            Parser.builtins.Contains g && not (impure.Contains g) && not (assigns.ContainsKey g)
-        else f <> "debug"
+        match f with
+        | Marked(_, g) -> Parser.builtins.Contains g && not (impure.Contains g) && not (assigns.ContainsKey g)
+        | _ -> f <> "debug"
     let local (n: string) = n.Contains '%' || n.Contains '\''
     let pureE (e: E) =
         let mutable ok = true

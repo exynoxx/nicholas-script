@@ -252,7 +252,7 @@ type Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<string>,
         | [ SLine l; SExpr(EBlock(id, [], body) as b) ] when (match List.tryLast body with Some(SExpr(EUn("!b", _))) -> true | _ -> false) ->
             let f = $"not'{id}"
             [ SLine l; SAssign([ EVar f ], [ b ]); SExpr(ECall(callMark + f, [ EVar "_" ])) ]
-        | [ SLine _; SExpr(ECall(f, [ EBlock(_, [], body) ])) ] when f.StartsWith negMark -> body
+        | [ SLine _; SExpr(ECall(Marked(NegMark, _), [ EBlock(_, [], body) ])) ] -> body
         | body -> body
 
     member p.Stmt() : Stmt =
@@ -275,7 +275,7 @@ type Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<string>,
                 | [ EVar _ ], SYM s when Parser.AssignHooks.ContainsKey s -> (advance (); [ Parser.AssignHooks.[s] p ])
                 | _ -> p.ExprList()
             match lvs, rhs with
-            | [ EVar f ], [ ECall(g, _) ] when g.StartsWith negMark -> fnames.Add f |> ignore // g = !ws
+            | [ EVar f ], [ ECall(Marked(NegMark, _), _) ] -> fnames.Add f |> ignore // g = !ws
             | [ EVar f ], [ EBlock _ ] -> fnames.Add f |> ignore // g = !{..}
             | [ EVar a ], [ EVar f ] when stdAliases.ContainsKey f || (isFunc f && not (fnames.Contains f)) -> aliasStd a f
             | [ EVar a ], [ EVar f ] when fnames.Contains f -> fnames.Add a |> ignore
