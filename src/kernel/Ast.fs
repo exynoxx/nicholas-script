@@ -94,6 +94,7 @@ type Expr =
     | EBin of string * Expr * Expr
     | EUn of string * Expr              // "-" | "!" | "#"
     | ETern of Expr * Expr * Expr
+    | EOnlyIf of Expr * Expr            // `c ? a` without `:`: runs a only when c holds; its value is 0
     | ECall of string * Expr list       // also x.f:a => ECall(f, [x; a])
     | EIndex of Expr * Expr
     | EHas of Expr * Expr
@@ -152,6 +153,7 @@ let rec showExpr (e: Expr) : string =
     | EBin(op, a, b) -> $"EBin({op}, {showExpr a}, {showExpr b})"
     | EUn(op, x) -> $"EUn({op}, {showExpr x})"
     | ETern(c, a, b) -> $"ETern({showExpr c}, {showExpr a}, {showExpr b})"
+    | EOnlyIf(c, a) -> $"EOnlyIf({showExpr c}, {showExpr a})"
     | ECall(f, xs) -> $"ECall({f}, [{list xs}])"
     | EIndex(x, i) -> $"EIndex({showExpr x}, {showExpr i})"
     | EHas(x, k) -> $"EHas({showExpr x}, {showExpr k})"

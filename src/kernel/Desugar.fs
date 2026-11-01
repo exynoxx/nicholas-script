@@ -124,6 +124,7 @@ and private exprAt (env: Map<string, string>) (e: Expr) : E =
     | EBin(op, a, b) -> mk (Bin(op, ex a, ex b))
     | EUn(op, x) -> call (match op with "-" -> "neg" | "!" -> "not" | "!b" -> "notbool" | _ -> "len") [ x ]
     | ETern(c, a, b) -> mk (If(ex c, ex a, ex b))
+    | EOnlyIf(c, a) -> mk (If(ex c, ex (EGroup [ SExpr a; SExpr(EInt 0L) ]), mk (Int 0L)))
     | ECall(f, _) when f = callMark + "ret" -> fail line "ret: only as a statement of a block, `ret: v` or `cond ? ret: v`"
     | ECall(Marked(_, n) as f, args) -> // a block param may shadow the function
         call (f.Substring(0, 1) + defaultArg (Map.tryFind n env) n) args
@@ -190,14 +191,14 @@ and private guards (body: Stmt list) =
     let ret = callMark + "ret"
     let value vs = match vs with [ v ] -> v | vs -> ETuple vs
     match body with
-    | SExpr(ETern(c, EGroup [ SExpr(ECall(r, vs)); SExpr(EInt 0L) ], EInt 0L) as t) :: rest when r = ret ->
+    | SExpr(EOnlyIf(c, ECall(r, vs)) as t) :: rest when r = ret ->
         let e =
-            if rest |> List.forall (function SLine _ -> true | _ -> false) then ETern(c, EGroup [ SExpr(value vs); SExpr(EInt 0L) ], EInt 0L)
+            if rest |> List.forall (function SLine _ -> true | _ -> false) then EOnlyIf(c, value vs)
             else ETern(c, value vs, EGroup(guards rest))
         posOf t |> Option.iter (setPos e)
         [ SExpr e ]
     // bare `ret` (no value): skip the rest of the block, whose value is then 0 (`@ > d@_ ? ret` in a draining queue loop)
-    | SExpr(ETern(c, EGroup [ SExpr(EVar "ret"); SExpr(EInt 0L) ], EInt 0L) as t) :: rest ->
+    | SExpr(EOnlyIf(c, EVar "ret") as t) :: rest ->
         let e = ETern(c, EInt 0L, EGroup(guards rest @ [ SExpr(EInt 0L) ]))
         posOf t |> Option.iter (setPos e)
         [ SExpr e ]

@@ -22,7 +22,7 @@ let foreign =
            "const", "declare a variable by assigning it: x = 1" ]
 
 /// `c ? a` without `:` runs a only when c holds; its value is 0
-let onlyIf c a = ETern(c, EGroup [ SExpr a; SExpr(EInt 0L) ], EInt 0L)
+let onlyIf c a = EOnlyIf(c, a)
 
 /// Implicit names (_ _1 @ $) are never assigned, so `{_=p}` / `[=p]` compare.
 let assignable (name: string) = not (name.StartsWith "_" || name = "@" || name = "$")

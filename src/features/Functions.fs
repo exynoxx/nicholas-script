@@ -258,7 +258,7 @@ let private clause (p: Parser.Parser) f (pats: Pat list) eq (modifier: string op
             let h = $"{f}'{id}"
             p.AddFunction h
             ECall(callMark + h, List.ofSeq (Seq.map snd binds)), SAssign([ EVar h ], [ EBlock(id, names |> List.map (fun n -> [ n ]), body) ])
-    let guard = SExpr(ETern(cond, EGroup [ SExpr(ECall(callMark + "ret", [ value ])); SExpr(EInt 0L) ], EInt 0L))
+    let guard = SExpr(EOnlyIf(cond, ECall(callMark + "ret", [ value ])))
     let clauses = clauses p
     let n, gs, m = match clauses.TryGetValue f with | true, c -> c | _ -> pats.Length, [], None
     if n <> pats.Length then p.ErrAt eq $"base cases of '{f}' have different numbers of parameters"
