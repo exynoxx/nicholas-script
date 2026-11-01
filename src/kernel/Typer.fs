@@ -515,7 +515,7 @@ and typeStmts (ss: S list) =
 
 let check (prog: S list) : Program =
     hovers.Clear(); varTy.Clear(); globals.Clear(); global0.vars.Clear(); freshTemps.Clear()
-    emptyEls.Clear()
+    emptyEls.Clear(); countedLoops.Clear(); inBounds.Clear()
     for r in resets do r ()
     cur <- global0
     let main = typeStmts prog

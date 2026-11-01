@@ -74,7 +74,7 @@ let rec root (e: E) =
 /// The loops Lower emits (`c < n` over a snapshot or a range) always terminate.
 let isCounted (c: E) =
     match c.k with
-    | Bin("<", { k = Var a }, { k = Var b }) -> a.StartsWith "c%" && b.StartsWith "n%"
+    | Bin("<", { k = Var a }, { k = Var b }) -> countedLoops.Contains((sourceName a, sourceName b))
     | _ -> false
 
 let rec containsCall (e: E) =
@@ -120,10 +120,9 @@ let rec sumE (cx: Ctx) (s: Sum) (e: E) =
     | Conv x -> go x
     | Index(x, i) ->
         go x; go i
-        // Lower.iter's own loads `t@c` with `c < #t`, and `s@k` with k a key of map s, are in bounds; other
-        // temps (a block's renamed `_ @`, broadcast's `y`) are not
+        // Lower.iter's own loads (`t@c` with `c < #t`, `s@k` with k a key of map s) are in bounds
         match x.k, i.k with
-        | Var t, Var c when (t.StartsWith "t%" && c.StartsWith "c%") || (t.StartsWith "s%" && c.StartsWith "k%") -> ()
+        | Var t, Var c when inBounds.Contains((sourceName t, sourceName c)) -> ()
         | _ -> s.partial <- true
     | Call(f, args) ->
         List.iter go args

@@ -39,6 +39,9 @@ let boolFold (it: Iter) =
 let rec iterInto (toSet: bool) (stages: Iter list) (srcTy: Ty) (limit: E option) (count: bool) (sink: (E -> E) option) : E =
     let s, t, n, c, r, key = Desugar.fresh "s", Desugar.fresh "t", Desugar.fresh "n", Desugar.fresh "c", Desugar.fresh "r", Desugar.fresh "k"
     let first = Desugar.fresh "first"
+    countedLoops.Add((c, n)) |> ignore
+    inBounds.Add((t, c)) |> ignore
+    inBounds.Add((s, key)) |> ignore
     let it0, term = List.head stages, List.last stages
     let guard, term =
         match term.body with

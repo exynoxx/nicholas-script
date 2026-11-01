@@ -113,6 +113,13 @@ and iterS fe fs (s: S) =
     fs s
     mapS (fun x -> iterE fe fs x; x) (fun ss -> List.iter (iterS fe fs) ss; ss) s |> ignore
 
+/// Facts the loop engine (`Lower`) states about the loops it emits, for the optimiser, by the variables' names before
+/// typing: `c < n` loops that always terminate (counter, bound), and loads `x@i` that are in bounds (x, i).
+let countedLoops = System.Collections.Generic.HashSet<string * string>()
+let inBounds = System.Collections.Generic.HashSet<string * string>()
+/// The name a variable had before the typer made it unique (`c%3.17` -> `c%3`).
+let sourceName (u: string) = match u.LastIndexOf '.' with -1 -> u | i -> u.Substring(0, i)
+
 /// Calls whose arguments after the first run per element or in their own scope (a match's arms): passes that
 /// move code into a call's arguments only touch the first one.
 let perElement = System.Collections.Generic.HashSet<string>()
