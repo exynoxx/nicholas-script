@@ -1,0 +1,3 @@
+2:17: error: a call takes everything after its ':' as arguments; before another test, write it in parentheses: (f: x), > …
+2 | println: 5[f:_, >2]
+  |                 ^

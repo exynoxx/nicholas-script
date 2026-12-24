@@ -313,6 +313,9 @@ and private stmt1 env (s: Stmt) : S list =
         for c in cs do if c <> "_" then columnDecls.[c] <- (x, cs)
         assign (EVar x) (ex e)
     | SAssign(lvs, [ e ]) ->
+        match e with
+        | EIter(IBucket n, _, _) when n <> lvs.Length -> fail line $"{lvs.Length} names on the left but the filter has {n} buckets"
+        | _ -> ()
         // the typer checks the value has as many parts as there are names
         let t, value = fresh "t", mk (Call("destructure", [ ex e; mk (Int(int64 lvs.Length)) ]))
         posOf e |> Option.iter (setPos value)

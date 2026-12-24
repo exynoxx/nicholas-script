@@ -71,8 +71,9 @@ type IterKind =
     | IFold
     | IScan
     | IEach // a map whose result is discarded
+    | IBucket of int // `xs[<p, =p, >p]`: a filter into n collections; the body gives an element's bucket from 1, 0 drops it
 
-let showKind k = match k with IMap -> "map" | IFilter -> "filter" | IFold -> "fold" | IScan -> "scan" | IEach -> "each"
+let showKind k = match k with IMap -> "map" | IFilter -> "filter" | IFold -> "fold" | IScan -> "scan" | IEach -> "each" | IBucket _ -> "filter"
 
 type Expr =
     | EInt of int64

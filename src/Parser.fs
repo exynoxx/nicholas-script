@@ -40,6 +40,14 @@ let private wrapIndex x i = EIndex(x, EBin("%", i, EUn("#", x)))
 /// section `{=e}` is a comparison, so it is wrapped in a group, which that write-back does not match.
 let private compared e = match e with EBin("=", EVar "_", _) -> EGroup [ SExpr e ] | e -> e
 
+/// Does statement s leave its block early: an arrow, `ret`, `cond ? ret: v`?
+let rec private leaves (s: Stmt) =
+    match s with
+    | SExpr(EVar "ret") -> true
+    | SExpr(ECall(f, _)) -> f = callMark + "ret"
+    | SExpr(ETern(_, EGroup(s :: _), ECall("%void", []))) -> leaves s
+    | _ -> false
+
 let private opensBracket (s: string) = s.EndsWith "(" || s.EndsWith "[" || s.EndsWith "{"
 
 /// Directory of the file being parsed, and every file already imported (each is included once).
@@ -226,8 +234,15 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                         let c, v = p.Arrow()
                         lastArrow <- Some(out.Count, c, v)
                         SExpr(mark at (ETern(c, EGroup [ SExpr(ECall(callMark + "ret", [ v ])); SExpr(ECall("%void", [])) ], ECall("%void", []))))
-                    // a filter's last statement is its predicate, so `xs[a@_ = b@_ & c]` compares; earlier statements still assign
-                    elif closer = SYM "]" && p.AssignAhead() = Some "=" && p.LastBefore closer then SExpr(p.Expr())
+                    // a filter's last statement is its predicate, so `xs[a@_ = b@_ & c]` compares (earlier statements still
+                    // assign), or with commas its buckets
+                    elif closer = SYM "]" && p.LastBefore closer
+                         && (match p.AssignAhead() with Some "=" -> true | None | Some ":=" -> p.Ahead(SYM ",") | _ -> false) then
+                        match p.Conditions() with
+                        | [ e ] -> SExpr e // no comma, or one inside a call: `xs[f:_,1]`
+                        | _ when Seq.exists leaves out -> errAt at "no arrow or ret before a filter's buckets: write the condition as a test, e.g. xs[_<0, >9, _]"
+                        | tests when tests |> List.take (tests.Length - 1) |> List.contains (EVar "_") -> errAt at "the bucket `_` takes every element left, so it must be the last one"
+                        | tests -> SExpr(ECall("%buckets", List.map p.SectionTest tests))
                     else p.Stmt()
                 out.Add s
                 // `_ = e` in a map body writes the element
@@ -255,22 +270,32 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         | _ -> ()
         List.ofSeq out
 
+    /// `test {, test}`: an arrow's, a `?[ ]` arm's or a filter's buckets. A leading comparison or `in` tests `_`;
+    /// `bare` makes a test of any other expression (given its first token).
+    member p.Tests(bare: int -> Expr -> Expr) : Expr list =
+        let test () =
+            match peek () with
+            | t when level t = Comparison -> p.Climb(EVar "_", 0, 0)
+            | _ -> (let start = pos in bare start (p.Expr()))
+        let tests = ResizeArray [ test () ]
+        while accept "," do tests.Add(test ())
+        List.ofSeq tests
+
+    /// The tests of an arrow or of buckets: a bare literal compares `_` with it, anything else is a condition.
+    member p.Conditions() =
+        p.Tests(fun _ e ->
+            match e with
+            | EInt _ | EFloat _ | EStr _ | EUn("-", (EInt _ | EFloat _)) -> EBin("=", EVar "_", e)
+            | e -> e)
+
     /// `test => value` in a block or group: if test holds, the block's value is value and the rest is skipped
     /// (`test ? ret: value`; what follows is the else). A leading comparison or `in` tests `_` (`>9 => …`), a bare
     /// literal compares `_` with it (`0 => …`), `a, b => v` takes either, and `=` on the left compares. The value is
     /// a statement (`c => n += 1`, value-less) or `{ stmts }`, whose last expression is the value.
     member p.Arrow() : Expr * Expr =
-        let test () =
-            match peek () with
-            | t when level t = Comparison -> p.Climb(EVar "_", 0, 0)
-            | _ ->
-                match p.Expr() with
-                | EInt _ | EFloat _ | EStr _ | EUn("-", (EInt _ | EFloat _)) as lit -> EBin("=", EVar "_", lit)
-                | e -> e
-        let tests = ResizeArray [ test () ]
-        while accept "," do tests.Add(test ())
+        let tests = p.Conditions()
         expect "=>"
-        let c = List.reduce (fun a b -> EBin("|", a, b)) (List.ofSeq tests)
+        let c = List.reduce (fun a b -> EBin("|", a, b)) tests
         let value =
             if isSym "{" then
                 advance ()
@@ -684,7 +709,11 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
 
     member p.ExprList(min: int) =
         let items = ResizeArray [ p.ExprFrom min ]
-        while accept "," do items.Add(p.ExprFrom min)
+        while accept "," do
+            // the lexer put a section's `_` before this operator: `xs[f:_, >p]` means a second bucket, but f takes it
+            if peek () = ID "_" && tokens.[pos + 1].line = line () && tokens.[pos + 1].col = tokens.[pos].col then
+                errAt (pos + 1) $"a call takes everything after its ':' as arguments; before another test, write it in parentheses: (f: x), {describeTok(tokens.[pos + 1].tok).Trim '\''} …"
+            items.Add(p.ExprFrom min)
         List.ofSeq items
 
     member p.Expr() : Expr = p.ExprFrom 0
@@ -712,21 +741,16 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
     /// the element (an arm starting with a comparison tests it, one mentioning `_` is a condition); `=> v` gives the
     /// arm's verdict (truthiness); `_ => v` decides the rest (default F).
     member p.MatchFilter(subject: Expr) : Expr =
-        let test () =
-            match peek () with
-            | t when level t = Comparison -> p.Climb(EVar "_", 0, 0)
-            | _ ->
-                // an arm that mentions `_` (outside a nested block) is a condition on the element: `_%2=0 => …`
-                let start = pos
-                let e = p.Expr()
-                let mutable depth, uses = 0, false
-                for t in tokens.[start .. pos - 1] do
-                    match t.tok with
-                    | SYM s when s.EndsWith "{" -> depth <- depth + 1
-                    | SYM "}" -> depth <- depth - 1
-                    | ID "_" when depth = 0 -> uses <- true
-                    | _ -> ()
-                if uses then e else EBin("=", EVar "_", e)
+        // an arm that mentions `_` (outside a nested block) is a condition on the element: `_%2=0 => …`
+        let bare start e =
+            let mutable depth, uses = 0, false
+            for t in tokens.[start .. pos - 1] do
+                match t.tok with
+                | SYM s when s.EndsWith "{" -> depth <- depth + 1
+                | SYM "}" -> depth <- depth - 1
+                | ID "_" when depth = 0 -> uses <- true
+                | _ -> ()
+            if uses then e else EBin("=", EVar "_", e)
         let skipTerms () = while peek () = TERM do advance ()
         // every arm's value is tested for truthiness on its own, so arms may give different types
         let truth r = ETern(r, EBool true, EBool false)
@@ -751,9 +775,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                 advance (); advance ()
                 deflt <- Some(result ())
             else
-                let tests = ResizeArray [ test () ]
-                while accept "," do tests.Add(test ())
-                arms.Add(List.ofSeq tests, (if accept "=>" then result () else EBool true))
+                arms.Add(p.Tests bare, (if accept "=>" then result () else EBool true))
             if peek () = TERM then skipTerms ()
             elif not (isSym "]") then err ($"expected '=>', a new arm or ']', found {found ()}")
         expect "]"
@@ -827,6 +849,21 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         elif accept "#" then mark j (EUn("#", p.Prefix()))
         else p.Postfix()
 
+    /// A bucket's test may be a section, like a whole filter (`xs[even, !ws, _]`).
+    member p.SectionTest(t: Expr) =
+        let l = line ()
+        match p.Section [ SLine l; SExpr t ] with
+        | [ SLine _; SExpr t ] -> t
+        | body -> EGroup body
+
+    /// `xs[stmts; t1, t2, _]`: an element goes to the first bucket whose test it passes (a last `_` takes the rest).
+    member p.Buckets(src: Expr, stmts: Stmt list, tests: Expr list) =
+        let last = tests.Length - 1
+        let index =
+            Seq.foldBack (fun (k, t) rest -> if k = last && t = EVar "_" then EInt(int64 k + 1L) else ETern(t, EInt(int64 k + 1L), rest))
+                (List.indexed tests) (EInt 0L)
+        EIter(IBucket tests.Length, src, stmts @ [ SExpr index ])
+
     member p.Postfix() =
         let mutable e = p.Primary()
         let mutable go = true
@@ -847,7 +884,10 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                     // `xs[{ body }]`: map with body, drop results that are zero/empty (`xs[{ >4 => _*2 }]`)
                     | "f[", [ SLine l; SExpr(EBlock(_, [], body)) ] when (match List.tryLast body with Some(SExpr(EUn("!b", _))) -> false | _ -> true) ->
                         EIter(IFilter, EIter(IMap, src, [ SLine l; SExpr(ECall("%dropvoid", [ EGroup body ])) ]), [ SLine l; SExpr(EBin("!=", EVar "_", ECall("zero", []))) ])
-                    | "f[", _ -> EIter(IFilter, src, body)
+                    | "f[", _ ->
+                        match List.rev body with
+                        | SExpr(ECall("%buckets", tests)) :: rest -> p.Buckets(src, List.rev rest, tests)
+                        | _ -> EIter(IFilter, src, body)
                     | "m{", _ -> EIter(IMap, src, body)
                     | "/{", _ -> EIter(IFold, src, body)
                     | "\\{", _ -> EIter(IScan, src, body)

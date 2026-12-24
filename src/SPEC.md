@@ -164,6 +164,7 @@ x@..2  x@1..     # open slices: first 2 / from 1 to the end; x@-2.. is the last 
 |----------|-----------------|--------------|---------|
 | map      | `x{body}`       | `x{_^^2}`    | new array of body results |
 | filter   | `x[body]`       | `x[_>2]`     | keep items where body is truthy |
+| buckets  | `x[t1, t2]`     | `x[<2, _]`   | one collection per test: each item goes to the first it passes (see Block shortcuts) |
 | fold     | `x/{body}`      | `x/{$+_}`    | `$` = accumulator, seeded with first element; no seed syntax; folding an empty collection is a runtime error, except `$+_ $*_ $&_ $\|_ $^_` (and `/+ /* /& /\| /^`), which give the identity: `0`/`0.0`/`""`/`[]`, `1`, `T` (int `-1`), `F`/`0`; over sets `/+ /\|` give `%[]` |
 | op-fold  | `x/op`          | `x/+`        | sum, `x/*` product, `x/>` max, `x/<` min, `x/&` all, `x/\|` any |
 | scan     | `x\{body}` `x\op` | `x\+`      | running fold, returns array |
@@ -193,6 +194,17 @@ Disambiguation: `[` after an expression (spaces allowed: `xs [>0]`) is a filter;
   the doubled elements over 4 (a value arrow with no last line gives zero), `ss[{ _.trim }]` drops blank lines. It fuses
   like `x{…}[…]`. `x[_{…}]` is still a filter whose condition maps the inner array.
   Blocks are not values in collections or conditions: `[{_}]` and `f ? a : b` with a block `f` are compile errors.
+- **Buckets** `x[t1, t2, …]`: several tests in a filter's last statement split x in one pass: each element goes to the first
+  test it passes, and one that passes none is dropped. A last `_` takes every element left (0 and `""` too).
+  `lo,eq,hi = xs[<p, =p, >p]`, `xs[even, _]`, `xs[!ws, _]`. The tests run in order, only until the first pass. Each is
+  what a filter could hold alone (a section `<p` `%3=0`, a function name, `!f`, a condition with `_`, `@`, `i`; `=`
+  compares), or, as in an arrow, `in s` or a bare literal (`xs[1, 2, _]`). Statements may come first: `xs[t = _*2; t<4, t>6]`.
+  The result is an array with one item per test, each of the kind `x[t]` gives (array, string, map, set; a Q/PQ drains
+  into arrays), so `xs[<3, >5]{#_}` counts them and `xs[<3, >5]@1` picks one. Destructuring it directly into another
+  number of names is a compile error. A chain source fuses and runs once: `xs{f}[<p, >p]`.
+  A call takes the commas after its `:`: `xs[f:_,2]` is one test, so write `xs[(f:_,2), >p]`. Commas in an arrow test
+  (`xs[1, 2 => T; F]`) and in an earlier statement `a,b = _; …` keep their meaning, and an arrow or `ret` before the tests is an error. A line break
+  after a comma needs a more indented next line than the statement's.
 - Nested blocks: the innermost block owns `_`, `@`, `$`.
 - **Previous iteration** `x'`: the value of variable `x` one iteration ago in the innermost enclosing loop (a
   map/filter/fold/scan/each block, or a `~{` while loop); `x''` two ago, and so on. Works for `_`, `@`, `_1`… and
@@ -507,7 +519,7 @@ none is void when nothing follows (`[1,2,3]{ 2 => c += 1 }`).
 big = ?[ >9 ]                               # a filter function: big:xs
 ```
 Arms are separated by newline or `;` and tried in order; the first match wins. `_` is the element; an arm that
-mentions `_` is a condition used as is (`_%2=0 => …`), an arm starting with a comparison tests the element, any other arm
+mentions `_` is a condition used as is (`_%2=0 => …`), an arm starting with a comparison or `in` tests the element, any other arm
 value is compared with it. An arm without `=>` keeps its elements, `=> F` drops them, and `_ =>` decides the rest
 (default `F`). Every arm must give a value, which is tested for truthiness on its own (`?[>4 => "a"; _ => 0]` keeps the
 elements over 4); a statement arm, or an arm block that doesn't end in a value, is an error. `f = ?[ arms ]` is

@@ -1,0 +1,2 @@
+1: error: 2 names on the left but the filter has 3 buckets
+1 | a, b = 5[<1, >2, _]
