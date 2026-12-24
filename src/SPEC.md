@@ -215,11 +215,12 @@ x@i > 9 ? "some" : "none"                # as a condition: is there any?
 - A **test** is a comparison, `in`, `!`, or `& | ^` with a test on some side. The query is the largest test around the letter
   and has one unknown. A test inside a value (`#(y@k > 8) = 1`) or a block is a query of its own, with its own letter: the
   enclosing query's letter has a value there, so `x@i > 2 & #(y@k > 8) = 1` needs two letters.
+  The right side of `|=`, `&=`, `^=` is a query by itself: `ok |= x@i > 3` sets ok if there is any.
 - The letter ranges over the collection it indexes as is (`x@i`), else over the first one it helps index (`x@(i+1)`): an array,
   a string or a map. The collections are computed once, before the first test (so no condition of the query can guard them).
 - **Out of range**: an i for which some index of the query that depends on it is outside `0..#x`, or a missing key, is
   skipped for the whole query; so is a row too short for `g@i@0`. In `a & b`, a is tested before b's indexes are computed:
-  `i > 0 & x@(6/i) = 4` never divides by 0. An index that depends on i doesn't count from the end when negative, so `x@i > x@(i-1)` never compares with the last element; and
+  `i > 0 & x@(6/i) = 4` never divides by 0 (only the query's outermost `&`s guard: under `|`, `!` or a ternary every index is computed first). An index that depends on i doesn't count from the end when negative, so `x@i > x@(i-1)` never compares with the last element; and
   `i = 0 | x@(i-1) < x@i` never gives 0.
 - `!` negates the test: `!(x@i > 9)` gives where x is not over 9. "None is over 9" is `#(x@i > 9) = 0`.
 - **A letter with a value is a variable**, including one left by an earlier block (`xs{k = _; …}`), and a letter alone in a test

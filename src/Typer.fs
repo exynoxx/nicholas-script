@@ -158,10 +158,12 @@ let private lazyCall (e: E) =
 /// `f:args` with f a generator stdlib function (`//@ f (…) *T`, see Stdlib.fs) and no user function: Some(f, args).
 let private genCall (e: E) =
     match e.k with
+    | Call("%gen", { k = Str f } :: args) when Stdlib.overloads f |> List.exists (fun sg -> Stdlib.isGen sg && Stdlib.arity sg = args.Length) -> Some(f, args)
     | Call(name, args) when not (name.StartsWith negMark) -> // `?f`: a bare name, a call when no variable has it
         let f = if name.StartsWith callMark || name.StartsWith nameMark then name.Substring 1 else name
         let sigs = Stdlib.overloads f
-        if (name = f || (lookup f).IsNone)
+        let free = match lookup f with Some u -> name = f && not (resolve varTy.[u]).IsTFn | None -> true // `.f` passes a variable f by
+        if free
            && not (sigs |> List.exists (fun sg -> not (Stdlib.isGen sg) && sg.parms.Length = args.Length))
            && sigs |> List.exists (fun sg -> Stdlib.isGen sg && Stdlib.arity sg = args.Length) then Some(f, args)
         else None
@@ -574,7 +576,7 @@ and private typeAt (e: E) : E =
                     typeE (mk (Iter(newIter IEach e (fun el -> [ Do(mk (Call("%while", [ mk (Var m) ]))); send el ]))))
                 | _ -> typeE (mk (Seq([ send e ], mk (Int 0L))))
         | Call("%lazy", { k = Int id } :: args) -> userCall (lazySink (int id) (args.Length - 1)) (List.map (typeE >> own) args)
-        | Call("%gen", { k = Str f } :: args) -> builtin f (List.map (typeE >> noVoid) args) // a generator with its sink, also when the user has an f
+        | Call("%gen", { k = Str f } :: args) -> builtin f (List.map (typeE >> noVoid) args) // the stdlib generator f, also when the user has an f; with its sink, or without (an array)
         | Call("%foldmore", [ { k = Str op }; acc ]) ->
             // Lower.iter fed by a `lazy` call: a fold of bools wants more until the first T (`|`) / F (`&`)
             let acc = typeE acc
@@ -848,7 +850,7 @@ and private builtin name (args: E list) : E =
     | "%hasindex", [ c; i; { k = Bool fromEnd } ] -> // can c@i be read, with i < 0 counting from the end or not (Unknowns.fs)?
         match resolve c.t with
         | TMap _ -> builtin "has" [ c; i ]
-        | TArr _ | TStr ->
+        | TArr _ | TStr | TQ _ | TPQ _ ->
             let n = builtin "len" [ c ]
             builtin "has" [ builtin "range" [ (if fromEnd then builtin "neg" [ n ] else typed (Int 0L) TInt); n ]; i ]
         | _ -> typed (Bool true) TBool // a tuple's index is checked by its type
@@ -965,7 +967,7 @@ and private stdCall name (args: E list) : E =
     // a generator called without its sink: the identity map over it, whose loop (a stream source, see genCall) pushes each element
     if candidates.IsEmpty && Stdlib.overloads name |> List.exists (fun sg -> Stdlib.isGen sg && Stdlib.arity sg = args.Length) then
         let el = Desugar.fresh "_"
-        typeE (mk (Iter { kind = IMap; src = mk (Call(name, args)); el = el; ix = Desugar.fresh "@"; acc = Desugar.fresh "$"; body = [ Do(mk (Var el)) ]; post = [] }))
+        typeE (mk (Iter { kind = IMap; src = mk (Call("%gen", mk (Str name) :: args)); el = el; ix = Desugar.fresh "@"; acc = Desugar.fresh "$"; body = [ Do(mk (Var el)) ]; post = [] }))
     else
     if candidates.IsEmpty then err ($"{name}: no overload takes {args.Length} argument(s)")
     // no overload fits: list them all, e.g. "max takes (T,T), [T] or BT T, not str"
@@ -1038,7 +1040,7 @@ and private lazyArgs (x: E) =
         withChainSrc x call, (match resolve (typeE call).t with TArr _ -> true | _ -> false)
     | None ->
         match genCall h with
-        | Some(_, args) -> withChainSrc x { h with k = Call((match h.k with Call(n, _) -> n | _ -> ""), args |> List.map (typeE >> own)) }, true
+        | Some(f, args) -> withChainSrc x { h with k = Call("%gen", mk (Str f) :: (args |> List.map (typeE >> own))) }, true
         | None -> x, false
 
 /// The sink-passing version of `lazy` function `id` called with n arguments: one more parameter, the sink block.

@@ -24,8 +24,8 @@ let private unknownIn (undefined: string -> bool) (scope: E) =
     fun n -> Desugar.isLetter n && not (own.Contains n) && undefined n
 
 /// `coll@index` in a test. When the test assigns the variable it indexes (`(t = c; t@i)`, also what `c@%i` parses to),
-/// coll is the value assigned.
-type private Read = { node: E; coll: E; index: E }
+/// coll is the value assigned and local that variable.
+type private Read = { coll: E; local: string; index: E }
 
 /// The indexes a test reads, inner ones first; not those in blocks or in tests inside its values.
 let private readsOf (test: E) : Read list =
@@ -45,8 +45,8 @@ let private readsOf (test: E) : Read list =
         | _ ->
             operands e
             match e.k with
-            | Index({ k = Var v }, i) when values.ContainsKey v -> found.Add { node = e; coll = values.[v]; index = i }
-            | Index(c, i) -> found.Add { node = e; coll = c; index = i }
+            | Index({ k = Var v }, i) when values.ContainsKey v -> found.Add { coll = values.[v]; local = v; index = i }
+            | Index(c, i) -> found.Add { coll = c; local = ""; index = i }
             | _ -> ()
     and operands e = Desugar.mapE (fun x -> value x; x) id e |> ignore
     let rec tests (e: E) =
@@ -85,63 +85,65 @@ let query (undefined: string -> bool) (typeE: E -> E) (test: E) : (S list * E) o
     | [ n ] ->
         let own = assigned test
         let mentions (e: E) = Desugar.reads e |> List.contains n
-        let local (e: E) = Desugar.reads e |> List.exists own.Contains
-        let isFree r = not (mentions r.coll || local r.coll)
-        // `a & b`: b's indexes are computed after a, so a can guard them (`i > 0 & x@(6/i) = 2`)
-        let rec conjuncts (e: E) = match e.k with Bin("&", a, b) -> conjuncts a @ conjuncts b | _ -> [ e ]
-        let parts = conjuncts test |> List.map (fun c -> c, readsOf c |> List.filter (fun r -> mentions r.index || mentions r.coll))
-        let uses = List.collect snd parts
-        match uses |> List.filter isFree with
+        let isFree r = not (mentions r.coll || Desugar.reads r.coll |> List.exists own.Contains)
+        let isUse r = mentions r.index || mentions r.coll
+        match readsOf test |> List.filter (fun r -> isUse r && isFree r) with
         | [] -> None // `x{_+i}@i`: nothing to range over
         | free ->
-            // the collections, each with its type and the variable holding it: computed once, before the loop
-            let colls = Dictionary<E, K * Ty>(HashIdentity.Reference)
-            let before = ResizeArray<S>()
-            for r in free do
-                if not (colls.ContainsKey r.coll) then
-                    let c = typeE r.coll
-                    match c.k, r.coll.k with
-                    | Var _, Var _ -> colls.[r.coll] <- (r.coll.k, c.t)
-                    | _ -> // a bare `f` too, when it calls a block
-                        let t = Desugar.fresh "c"
-                        before.Add(Assign(t, c))
-                        colls.[r.coll] <- (Var t, c.t)
-            let variable (coll: E) = fst colls.[coll]
+            // the parts of the test that are computed once, up front, and the variables holding them
+            let held = Dictionary<E, K>(HashIdentity.Reference)
+            let hold (e: E) (value: E) =
+                let t = Desugar.fresh "u"
+                held.[e] <- Var t
+                Assign(t, value)
+            // the collections, before the loop
+            let types = Dictionary<E, Ty>(HashIdentity.Reference)
+            let before =
+                [ for r in free do
+                    if not (types.ContainsKey r.coll) then
+                        let c = typeE r.coll
+                        types.[r.coll] <- c.t
+                        match c.k, r.coll.k with
+                        | Var _, Var _ -> held.[r.coll] <- r.coll.k
+                        | _ -> hold r.coll c ] // a bare `f` too, when it calls a block
             // n ranges over a collection it indexes as is (`x@i`), else over the first one it helps index (`x@(i+1)`)
             let isDirect r = (r.index.k = Var n)
             let domain = (free |> List.tryFind isDirect |> Option.defaultValue free.Head).coll
             let source =
-                match resolve (snd colls.[domain]) with
-                | TMap _ -> mk (Call("keys", [ mk (variable domain) ]))
-                | TArr _ | TStr -> mk (Call("range", [ mk (Int 0L); mk (Call("len", [ mk (variable domain) ])) ]))
+                match resolve types.[domain] with
+                | TMap _ -> mk (Call("%gen", [ mk (Str "keys"); mk held.[domain] ]))
+                | TArr _ | TStr -> mk (Call("range", [ mk (Int 0L); mk (Call("len", [ mk held.[domain] ])) ]))
                 | t -> failOn domain $"an unknown index ranges over an array, a string or a map, not {showTy t}"
             let u = Desugar.fresh n
-            // an index that is computed is computed once, for the check that it exists and the read
-            let indexes = Dictionary<E, string>(HashIdentity.Reference)
             let rec subst (e: E) =
                 match e.k with
-                | _ when colls.ContainsKey e -> Desugar.rebuild e (variable e)
-                | Index(c, _) when indexes.ContainsKey e -> Desugar.rebuild e (Index(subst c, mk (Var indexes.[e])))
+                | _ when held.ContainsKey e -> Desugar.rebuild e held.[e]
                 | Var v when v = n -> Desugar.rebuild e (Var u)
                 | _ -> Desugar.mapE subst (List.map substS) e
             and substS s = Desugar.mapS subst (List.map substS) s
+            // the check that an index exists, holding the index and its collection for the read that follows
             let exists (r: Read) =
-                let inDomain = isDirect r && isFree r && variable r.coll = variable domain
-                if inDomain || local r.index then None else
-                let i = subst r.index
-                let check i = mk (Call("%hasindex", [ subst r.coll; i; mk (Bool(not (mentions r.index))) ]))
-                match i.k with
-                | Int _ | Var _ -> Some(check i)
+                let elsewhere v = v <> r.local && own.Contains v && not ((assigned r.index).Contains v)
+                if isDirect r && isFree r && held.[r.coll] = held.[domain] then None
+                elif Desugar.reads r.index |> List.exists elsewhere then None // `(j = i+1; x@j)`: known only at the read
+                else
+                    // `t@(#t-i)` where the test assigns t: the assignment comes later, so t is the held collection
+                    let rec unnamed (e: E) = match e.k with Var v when v = r.local -> r.coll | _ -> Desugar.mapE unnamed id e
+                    let part (e: E) value = match e.k with Int _ | Var _ -> [] | _ when held.ContainsKey e -> [] | _ -> [ hold e (subst value) ]
+                    let coll = part r.coll r.coll
+                    let index = part r.index (unnamed r.index)
+                    Some(mk (Seq(coll @ index, mk (Call("%hasindex", [ subst r.coll; subst r.index; mk (Bool(not (mentions r.index))) ])))))
+            // the test with, in each operand of its `&`s, the checks first; a failed one makes the operand, so the test, false
+            let rec guarded (e: E) =
+                match e.k with
+                | Bin("&", a, b) -> (let a = guarded a in Desugar.rebuild e (Bin("&", a, guarded b)))
                 | _ ->
-                    let t = Desugar.fresh "i"
-                    let c = check (mk (Var t))
-                    indexes.[r.node] <- t
-                    Some(mk (Seq([ Assign(t, i) ], c)))
-            let body =
-                parts |> List.collect (fun (c, reads) -> let checks = List.choose exists reads in checks @ [ subst c ])
-                |> List.reduceBack (fun a b -> mk (Bin("&", a, b)))
+                    match readsOf e |> List.filter isUse |> List.choose exists with
+                    | [] -> subst e
+                    | checks -> mk (If(List.reduce (fun a b -> mk (Bin("&", a, b))) checks, subst e, mk (Call("%void", []))))
+            let body = guarded test
             let it = { kind = IFilter; src = source; el = u; ix = Desugar.fresh "@"; acc = Desugar.fresh "$"; body = [ Do body ]; post = [] }
-            Some(List.ofSeq before, Desugar.rebuild test (Iter it))
+            Some(before, Desugar.rebuild test (Iter it))
 
 /// Fails if e (not part of a query) uses an undefined letter in a way an unknown can't be used.
 let rejectMisuse (undefined: string -> bool) (e: E) : unit =

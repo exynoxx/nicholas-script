@@ -291,7 +291,10 @@ and private stmt1 env (s: Stmt) : S list =
           Assign(kv, ex k)
           Do(mk (If(mk (Call("has", [ mk (Var m); mk (Var kv) ])), mk (Int 0L), mk (Seq([ SetIdx(mk (Var m), mk (Var kv), ex v) ], mk (Int 0L)))))) ]
     | SCompound("??", _, _) -> fail line "??= inserts into a map: m@k ??= v or m ??= (k, v)"
-    | SCompound(op, lv, e) -> assign lv (mk (Bin(op, ex lv, ex e)))
+    | SCompound(op, lv, e) ->
+        // `ok |= x@i > 3`: the right side is a query by itself (Unknowns.fs), ok isn't part of its test
+        let v = ex e
+        assign lv (mk (Bin(op, ex lv, (if isTest v then mk (Seq([], v)) else v))))
 
 /// Debug mode: after every assignment to a user variable, `println:"line: x = "+x`.
 let rec private debugE (e: E) : E =
@@ -473,11 +476,10 @@ let private fuseChains (prog: S list) : S list =
                     | _ -> ())
                 (fun s -> match target s with Some n when fv.Contains n -> ok <- false | _ -> ()) [ s ]
         ok
-    // does an index in e read a letter that is never assigned: a query (Unknowns.fs), which the typer makes a loop?
+    // does an index in e read a letter? Then e may be a query (Unknowns.fs; only the typer knows), which becomes a loop
     let ranges (e: E) =
         let mutable found = false
-        let unassigned n = isLetter n && not (assigns.ContainsKey n)
-        visitE (fun x -> match x.k with Index(_, i) when reads i |> List.exists unassigned -> found <- true | _ -> ()) ignore e |> ignore
+        visitE (fun x -> match x.k with Index(_, i) when reads i |> List.exists isLetter -> found <- true | _ -> ()) ignore e |> ignore
         found
     // replaces the one `a` in s if it is evaluated once (not in a loop body, a block or match arms) and not
     // written through (`a@0 = 5` must not write into the chain's source)

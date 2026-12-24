@@ -32,13 +32,35 @@ size = 5
 less v = { size -= 1; [v]**size }
 println: (less: 1)@i = (less: 1)@i
 # a chain stored in a variable stays outside the query's loop
-n = 0
 t = y{_*2}
 println: x@i in t
+t2 = y[_ != x@k]
+println: x@k in t2
+later a = { k = 1; a+k }
+println: later: 1
 println: x@(x@i) > 3 & x@(x@i) < 6
 # the user's own keys
 keys s = s/" "
 m = ["a"->1, "b"->5]
 println: m@k > 3
 println: #(m@k > 3)
-println: m.keys{_}
+nums s = [100,200]
+println: "1 2".nums{_}
+# an index computed with names the test assigns
+println: x@i > x@(j := i+1)
+println: (t = x; t@(#t-i)) > 3
+# a collection that depends on the letter is computed once per element
+n = 0
+pair v = { n += 1; [v, v+1] }
+println: (pair: x@i)@0 > 3
+println: n
+# `&` keeps its operands' types
+q = %[1]; r = %[2]
+println: q & r & x@i > 3
+# the right side of |= is a query by itself: is there any?
+ok = T
+ok |= g@1@i > 3
+println: ok
+qs = [Q[1,2],Q[5],Q[1]]
+qs@2.pop
+println: qs@i@0 > 0
