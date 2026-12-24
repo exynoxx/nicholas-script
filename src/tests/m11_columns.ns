@@ -24,12 +24,25 @@ h e = { e(a,_,c) = e; e{a+c} }          # naming a parameter's columns
 println: h:e
 max(min,i) = [(3,4),(1,2)]              # any names
 println: (max{min}, max{i}, max[!min=1])
+t(min,sqrt) = [(3,4),(1,2)]
+println: t{min>1 ? min : sqrt}          # inside the block a name is the column, never the function
+println: (min:4,5)
+println: [[1,2],[3]]{min}               # outside it is the function again
+big = max
+r(big,lo) = [[3,9],[4,2]]
+println: (r{big}, r[!big=3]{lo})        # also for a function's alias
 rows(a,b) = ("1 2\n3 4"/"\n"){nums}     # arrays as elements
 println: rows{b}
 q(d,n) = Q[(0,1)]
 q{ println: (d, n); n<3 => q += (d+1,n+1) }
 m(x,y) = ["k"->(1,2)]
 println: m{x+y}
+m2(x,y) = [1->(9,5),2->(3,7)]
+println: (m2${x}, m2${x}{x}, m2${-y}[x>3]{y}, m2${x - x'}{_1})    # a sorted map: still the value's parts
+lines(a,b) = [(1,2),(3,4)]              # a variable named like a function without arguments
+println: lines[a>1]{b}
+i(a,b) = [(1,2),(3,4)]
+[1]{ i = i[a>1]; println: i{a} }        # assigning i in a block
 d(a,b) = (0..5){(_,_*_)}                # fuses: no array
 println: d[a>2]{b}/+
 k (a,b) = a+b                           # a space: a function

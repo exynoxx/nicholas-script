@@ -1,0 +1,2 @@
+f i = [1,2]{ i += 1; i }   # the parameter i, not the index
+println: f:5

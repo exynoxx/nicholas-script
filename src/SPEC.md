@@ -316,12 +316,12 @@ e[v=1]${w}{"{u}->{v}"}     # ["2->1","0->1"]
 - The names belong to the variable e, from the declaration to the end of the enclosing block, in the order of the source
   text: they stay after `e = …` and `e ++= …`, and a new `e(a,b,c) = …` replaces them. A parameter can be named the
   same way: `f e = { e(u,v) = e; e{u} }`.
-- Inside the block a column hides a variable or function section of the same name, but using a name that is both a
+- Inside the block a column hides a variable or function of the same name (`.max` still reaches the function), but using a name that is both a
   column and a parameter in scope is a compile error (`g u = e[v>u]`: rename one). A column can't be assigned
   (`e{u = 1}` is an error; `e{(u = 1)}` compares). In a nested block the outer element's names stay visible (unlike
   `_1`), unless the inner block's own columns have the same names: `e{p = v; e[u=p]{w}}`.
 - The number of names must match the size of the tuples (a compile error where a name is used); array elements are
-  not checked. Over a map the names are parts of the value, like `_`.
+  not checked. Over a map the names are parts of the value, also in and after `m${…}`, where `_` is the (key, value) pair.
 - `f (a,b) = …` with a space, `f(a) = …` with one name, a further parameter, or `memo`/`once`/`lazy` in front is still a function.
 
 ### Compound assignment

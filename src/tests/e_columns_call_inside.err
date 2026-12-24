@@ -1,0 +1,3 @@
+2:12: error: 'max' is a variable here, not a function
+2 | println: e{max:v,3}
+  |            ^

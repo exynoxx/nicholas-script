@@ -1,0 +1,2 @@
+2: error: cannot assign to 'i': it names a column here
+2 | e{ [5]{ i = 7 }; println: i }

@@ -55,6 +55,9 @@ let private isStrPattern (parts: Part list) =
     parts |> List.exists (function Code _ -> true | _ -> false)
     && parts |> List.forall (function Code(src, _, _) -> (hole src).IsSome | Lit _ -> true)
 
+/// The columns in scope: the variables declared with some (`e(u,v) = …`), and the names that are columns in the current block.
+type private Columns = { declared: Map<string, string list>; here: Set<string> }
+
 type private Pat =
     | PName of string
     | PLit of Expr
@@ -62,12 +65,10 @@ type private Pat =
     | PGroup of bool * Pat list // is an array, items
     | PGuard of string * string * int * int // `n<2`, `p in seen`: name, operator, operand's first token and end
 
-type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<string>, params: HashSet<string>, stdAliases: Dictionary<string, string>, nextId: int ref, imports: Imports) =
+type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<string>, params: HashSet<string>, stdAliases: Dictionary<string, string>, nextId: int ref, columns: Columns ref, imports: Imports) =
     let mutable pos = 0
     /// base-case clauses (`f 0 [a, b] = a`) waiting for f's general definition: arity, guard statements, memo on one of them
     let clauses = Dictionary<string, int * Stmt list * bool>()
-    /// names declared with columns, for the hint when one is called
-    let columned = HashSet<string>()
     let peek () = tokens.[pos].tok
     let line () = tokens.[pos].line
     let advance () = pos <- pos + 1
@@ -93,9 +94,41 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         | _ -> describeTok t + (if startsExpr t then " (missing an operator or ','?)" else "")
     let expect s = if not (accept s) then err ($"expected '{s}' but found {found ()}")
     // a builtin name assigned a value (`max = 3`) or used as a parameter is a variable in the rest of its block
-    let isFunc name = fnames.Contains name || (builtins.Contains name && not (shadowed.Contains name))
+    let isColumn name = columns.Value.here.Contains name
+    let isFunc name = not (isColumn name) && (fnames.Contains name || (builtins.Contains name && not (shadowed.Contains name)))
+    let isParam name = params.Contains name && not (isColumn name)
     /// a parameter may be bound to a block: sections `x[c]` / `x[!c]` mark it, and the typer calls it only if it is one
-    let isSection name = isFunc name || params.Contains name
+    let isSection name = isFunc name || isParam name
+    /// The columns of a block's source, the variable declared with them, and whether `${}` sorted it since: a filter, sort
+    /// or slice keeps the elements.
+    let rec columnsOf src =
+        match src with
+        | EVar n when not (isColumn n) -> columns.Value.declared.TryFind n |> Option.map (fun cols -> cols, n, false)
+        | EColumns(x, _, _) | EIter(IFilter, x, _) | EMatch(_, x, _) | EIndex(x, ERange _) -> columnsOf x
+        | ESort(x, _) -> columnsOf x |> Option.map (fun (cols, n, _) -> cols, n, true)
+        | _ -> None
+    /// Parses a block over src with its columns in scope.
+    let over src sort (parse: unit -> Stmt list) =
+        match columnsOf src with
+        | None -> src, parse ()
+        | Some(cols, n, sorted) ->
+            let saved = columns.Value
+            columns.Value <- { saved with here = saved.here + (set cols).Remove "_" }
+            let body = parse ()
+            columns.Value <- saved
+            EColumns(src, cols, (if sort || sorted then Some n else None)), body
+    /// Parses with names as a function's parameters: they hide builtins and columns.
+    let withParams (names: string list) parse =
+        let saved, savedParams, savedColumns = HashSet shadowed, HashSet params, columns.Value
+        for n in names do
+            if builtins.Contains n then shadowed.Add n |> ignore
+            if n <> "_" then params.Add n |> ignore
+        columns.Value <- { declared = savedColumns.declared |> Map.filter (fun n _ -> not (List.contains n names)); here = savedColumns.here - set names }
+        let r = parse ()
+        shadowed.Clear(); shadowed.UnionWith saved
+        params.Clear(); params.UnionWith savedParams
+        columns.Value <- savedColumns
+        r
     let markCall (mark: string) f args =
         match stdAliases.TryGetValue f with
         | true, b -> ECall(b, args)
@@ -161,7 +194,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                     if imports.seen.Add path then
                         imported.Value.Add(System.IO.Path.GetRelativePath(System.IO.Directory.GetCurrentDirectory(), path))
                         let toks = Lexer.lex (System.IO.File.ReadAllText path) (imported.Value.Count * fileLines + 1) 1
-                        let sub = Parser(Array.ofList toks, fnames, shadowed, params, stdAliases, nextId, { imports with dir = System.IO.Path.GetDirectoryName path })
+                        let sub = Parser(Array.ofList toks, fnames, shadowed, params, stdAliases, nextId, columns, { imports with dir = System.IO.Path.GetDirectoryName path })
                         out.AddRange(sub.Program())
                 | t -> err ($"import expects a file name string, found {describeTok t}")
             else
@@ -187,11 +220,11 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                 elif peek () <> closer then
                     match start with
                     | ID kw when foreign.ContainsKey kw -> err ($"unexpected {describeTok (peek ())} after '{kw}'; {foreign.[kw]}")
-                    | _ when isSym ":" && (match tokens.[pos - 1].tok with ID f -> shadowed.Contains f | _ -> false) ->
+                    | _ when isSym ":" && (match tokens.[pos - 1].tok with ID f -> shadowed.Contains f || isColumn f | _ -> false) ->
                         let (ID f) = tokens.[pos - 1].tok in errAt (pos - 1) $"'{f}' is a variable here, not a function"
                     | _ when isSym ":" && (match tokens.[pos - 1].tok with ID _ -> true | _ -> false) ->
                         let (ID f) = tokens.[pos - 1].tok
-                        if columned.Contains f then errAt (pos - 1) $"'{f}' is not a function: {f}(a,b) = … names columns, a function needs a space: {f} (a,b) = …"
+                        if columns.Value.declared.ContainsKey f then errAt (pos - 1) $"'{f}' is not a function: {f}(a,b) = … names columns, a function needs a space: {f} (a,b) = …"
                         let hint = didYouMean f (Seq.append fnames builtins)
                         errAt (pos - 1) (if hint <> "" then $"'{f}' is not a function{hint}" else $"'{f}' is not a function: define it with a block, e.g. f = {{_+1}}")
                     | _ -> err ($"expected end of statement, found {found ()}")
@@ -234,10 +267,11 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
 
     member p.Block(closer: string) =
         if closer = "}" then p.DeclareFunctions pos
-        let saved = HashSet shadowed
+        let saved, savedColumns = HashSet shadowed, columns.Value
         let body = p.Stmts(SYM closer)
         expect closer
         shadowed.Clear(); shadowed.UnionWith saved
+        columns.Value <- savedColumns
         body
 
     /// Function section: a body that is just a function name calls it on `_`, so `x{int}` is `x{int:_}`; `x[!ws]` is `x[!ws:_]`;
@@ -302,13 +336,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
             fnames.Add f |> ignore
             nextId.Value <- nextId.Value + 1
             let id = nextId.Value
-            let saved, savedParams = HashSet shadowed, HashSet params
-            for n in List.concat ps do
-                if builtins.Contains n then shadowed.Add n |> ignore
-                if n <> "_" then params.Add n |> ignore
-            let body = if accept "{" then p.Block "}" else [ SLine(line ()); SExpr(p.Expr()) ]
-            shadowed.Clear(); shadowed.UnionWith saved
-            params.Clear(); params.UnionWith savedParams
+            let body = withParams (List.concat ps) (fun () -> if accept "{" then p.Block "}" else [ SLine(line ()); SExpr(p.Expr()) ])
             // `memo` on a base case memoizes the whole function
             let wrap = match clauses.TryGetValue f with | true, (_, _, true) when not lazy' -> (fun fn -> ECall("memo", [ fn ])) | _ -> wrap
             let body =
@@ -328,9 +356,8 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
             pos <- eq + 1
             if isSym "{" then err $"{x}(a,b) = … names columns of a collection; a function needs a space: {x} (a,b) = …"
             let rhs = p.Expr()
-            for n in x :: named do
-                if builtins.Contains n && not (fnames.Contains n) then shadowed.Add n |> ignore
-            columned.Add x |> ignore
+            if builtins.Contains x && not (fnames.Contains x) then shadowed.Add x |> ignore
+            columns.Value <- { columns.Value with declared = columns.Value.declared.Add(x, cols) }
             SColumns(x, cols, rhs)
         | None ->
         match p.AssignAhead() with
@@ -376,7 +403,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
             | SYM(")" | "]" | "}") -> d <- d + 1
             | SYM s when opensBracket s -> d <- d - 1
             | SYM "?" when d = 0 -> if colons > 0 then colons <- colons - 1 else pending <- pending + 1
-            | SYM ":" when d = 0 && not (k > 0 && (match tokens.[k - 1].tok with ID g -> isFunc g || params.Contains g | _ -> false)) ->
+            | SYM ":" when d = 0 && not (k > 0 && (match tokens.[k - 1].tok with ID g -> isSection g | _ -> false)) ->
                 colons <- colons + 1
             | _ -> ()
             k <- k - 1
@@ -504,12 +531,9 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         pats |> List.iteri (fun i x -> walk (EVar $"_{i + 1}") x)
         let names = binds |> Seq.map fst |> List.ofSeq
         if List.distinct names <> names then errAt eq $"a name appears twice in a base case of '{f}'"
-        let saved, savedParams = HashSet shadowed, HashSet params
-        for n in names do
-            if builtins.Contains n then shadowed.Add n |> ignore
-            params.Add n |> ignore
-        // guards may use any of the clause's names (`f a b<a = …`): they run in a hidden function of them, after the shape tests
-        let guardTest =
+        let guardTest, body = withParams names (fun () ->
+         // guards may use any of the clause's names (`f a b<a = …`): they run in a hidden function of them, after the shape tests
+         let guardTest =
             guards |> Seq.map (fun (n, op, s, e) ->
                 let back = pos
                 pos <- s
@@ -518,9 +542,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                 pos <- back
                 if op = "in" then EHas(rhs, EVar n) else EBin(op, EVar n, rhs))
             |> Seq.toList
-        let body = if accept "{" then p.Block "}" else [ SLine(line ()); SExpr(p.Expr()) ]
-        shadowed.Clear(); shadowed.UnionWith saved
-        params.Clear(); params.UnionWith savedParams
+         guardTest, (if accept "{" then p.Block "}" else [ SLine(line ()); SExpr(p.Expr()) ]))
         let guardDef =
             match guardTest with
             | [] -> []
@@ -778,18 +800,26 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         while go do
             let j = if isSym "." then pos + 1 else pos // a method call is at its name
             match peek () with
-            | SYM "m{" -> (advance (); e <- EIter(IMap, e, p.MapSection(p.Block "}")))
-            | SYM "f[" ->
+            | SYM("m{" | "f[" | "/{" | "\\{" | "${" | "%{" as opener) ->
                 advance ()
-                match p.Block "]" with
-                // `xs[{ body }]`: map with body, drop results that are zero/empty (`xs[{ >4 => _*2 }]`)
-                | [ SLine l; SExpr(EBlock(_, [], body)) ] when (match List.tryLast body with Some(SExpr(EUn("!b", _))) -> false | _ -> true) ->
-                    e <- EIter(IFilter, EIter(IMap, e, [ SLine l; SExpr(ECall("%dropvoid", [ EGroup body ])) ]), [ SLine l; SExpr(EBin("!=", EVar "_", ECall("zero", []))) ])
-                | block -> e <- EIter(IFilter, e, p.Section block)
-            | SYM "/{" -> (advance (); e <- EIter(IFold, e, p.Block "}"))
-            | SYM "${" -> (advance (); e <- ESort(e, p.SectionBlock "}"))
-            | SYM "%{" -> (advance (); e <- EOnce(e, p.SectionBlock "}"))
-            | SYM "\\{" -> (advance (); e <- EIter(IScan, e, p.Block "}"))
+                let src, body =
+                    over e (opener = "${") (fun () ->
+                        match opener with
+                        | "m{" -> p.MapSection(p.Block "}")
+                        | "f[" -> p.SectionBlock "]"
+                        | "/{" | "\\{" -> p.Block "}"
+                        | _ -> p.SectionBlock "}")
+                e <-
+                    match opener, body with
+                    // `xs[{ body }]`: map with body, drop results that are zero/empty (`xs[{ >4 => _*2 }]`)
+                    | "f[", [ SLine l; SExpr(EBlock(_, [], body)) ] when (match List.tryLast body with Some(SExpr(EUn("!b", _))) -> false | _ -> true) ->
+                        EIter(IFilter, EIter(IMap, src, [ SLine l; SExpr(ECall("%dropvoid", [ EGroup body ])) ]), [ SLine l; SExpr(EBin("!=", EVar "_", ECall("zero", []))) ])
+                    | "f[", _ -> EIter(IFilter, src, body)
+                    | "m{", _ -> EIter(IMap, src, body)
+                    | "/{", _ -> EIter(IFold, src, body)
+                    | "\\{", _ -> EIter(IScan, src, body)
+                    | "${", _ -> ESort(src, body)
+                    | _ -> EOnce(src, body)
             | FOLDOP op -> (advance (); e <- EIterOp(IFold, e, op))
             | SCANOP op -> (advance (); e <- EIterOp(IScan, e, op))
             | SYM "@" -> (advance (); e <- EIndex(e, p.IndexOperand()))
@@ -870,17 +900,17 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
             |> List.map (function
                 | Lit s -> EStr s
                 | Code(src, l, c) ->
-                    let sub = Parser(Array.ofList (Lexer.lex src l c), fnames, shadowed, params, stdAliases, nextId, imports)
+                    let sub = Parser(Array.ofList (Lexer.lex src l c), fnames, shadowed, params, stdAliases, nextId, columns, imports)
                     sub.InterpExpr())
             |> EInterp
         | ID name when isFunc name && isSym ":" -> (advance (); markCall callMark name (p.ExprList()))
         // a parameter may be a block passed in (`apply f x = f: x`, `{_1: _2}`), except where the `:` ends the
         // then-branch of a ternary (`c ? a : b`, `_ > 3 ? _ : 0`)
-        | ID name when isSym ":" && (params.Contains name || (name.StartsWith "_" && Seq.forall System.Char.IsAsciiDigit (name.Substring 1)))
+        | ID name when isSym ":" && (isParam name || (name.StartsWith "_" && Seq.forall System.Char.IsAsciiDigit (name.Substring 1)))
                        && not (p.InThen()) ->
             advance ()
             ECall(callMark + name, p.ExprList())
-        | ID name when zeroArity.Contains name -> ECall(nameMark + name, [])
+        | ID name when zeroArity.Contains name && isFunc name -> ECall(nameMark + name, [])
         | ID name -> EVar name
         | SYM "(" when p.GroupAhead() -> EGroup(p.Block ")")
         | SYM "(" ->
@@ -969,7 +999,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                         let rest = rest.TrimStart()
                         let rest = if rest.StartsWith ":" then "." + rest.Substring 1 else rest // `{n:int}` = `piece.int`
                         let toks = { tok = ID tmp; line = l; col = c } :: Lexer.lex rest l (c + off)
-                        let e = Parser(Array.ofList toks, fnames, shadowed, params, stdAliases, nextId, imports).InterpExpr()
+                        let e = Parser(Array.ofList toks, fnames, shadowed, params, stdAliases, nextId, columns, imports).InterpExpr()
                         fun piece -> EGroup [ SAssign([ EVar tmp ], [ piece ]); SExpr e ]
                 holes.Add((name, conv))
                 lits.Add ""
@@ -986,4 +1016,4 @@ let parse (tokens: Token list) (path: string) : Stmt list =
     let path = System.IO.Path.GetFullPath path
     let imports = { dir = System.IO.Path.GetDirectoryName path; seen = HashSet [ path ] }
     imported.Value.Clear()
-    Parser(Array.ofList tokens, HashSet<string>(), HashSet<string>(), HashSet<string>(), Dictionary(), ref 0, imports).Program()
+    Parser(Array.ofList tokens, HashSet<string>(), HashSet<string>(), HashSet<string>(), Dictionary(), ref 0, ref { declared = Map.empty; here = Set.empty }, imports).Program()
