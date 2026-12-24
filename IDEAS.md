@@ -14,7 +14,10 @@ Language ideas for NS, with status. The `fix` design further down is the main pr
 | Early-stopping endings `chain@k`, `.one` | done (uncommitted) |
 | `lazy` functions | done (no infinite sources) |
 | Assignment in a statement ternary; comparison as a filter's predicate | **done** as `:=` (`c ? x := 1`) + filter predicate compares |
+| Spacing is precedence `a+b * c` (18) | done, `ns -s` turns it off |
+| Unknowns `x@i > 3` (19) | done for one unknown in a query |
 | Columns `e(u,v,w) = …` (20) | done |
+| Buckets `lo,eq,hi = xs[<p, =p, >p]` (23) | done |
 | everything else | proposal |
 
 ## Catalogue

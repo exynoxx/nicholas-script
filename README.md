@@ -251,6 +251,26 @@ println:"a b c"/" "         # => ["a","b","c"]   (str / str splits)
 println:-"hello"            # => olleh  (unary - reverses a string)
 println:#"hello"            # => 5
 
+# Several tests in one filter sort the elements into buckets: each goes to the first
+# test it passes. A last _ takes the rest; without it they are dropped.
+lo, eq, hi = [3,5,9,1,4][<4, =4, >4]
+println: (lo, eq, hi)                    # => ([3,1],[4],[5,9])
+println: [3,5,9,1,4][%2=0, _]            # => [[4],[3,5,9,1]]
+
+# name(a,b,c) = ..., with no space before the "(", names the parts of the tuples
+# in every block written directly over it.
+edge(u,v,w) = [(0,1,4),(0,2,1),(2,1,2)]
+println: edge[u=0]{w}/+                  # => 5
+println: edge${w}{"{u}->{v}"}            # => ["0->2","2->1","0->1"]
+
+# An undefined letter in an index asks where a test holds: the result is the
+# indexes, or the keys of a map. As a condition it means "anywhere?".
+ps = [3,5,4,4,1,6]
+println: ps@k%2 = 0                      # => [2,3,5]
+println: ps@k > ps@(k+1)                 # => [1,3]     every drop
+println: ["a"->1,"b"->5]@k > 3           # => ["b"]
+println: ps@k > 9 ? "some" : "none"      # => none
+
 # ==================================================
 # 6. Control flow
 # ==================================================
@@ -415,7 +435,7 @@ println:sortby:["ccc","a","bb"],{#_}  # => ["a","bb","ccc"]
 println:max:4,9                     # => 9
 println:sqrt:16.0                   # => 4.0
 println:gcd:84,36                   # => 12
-println:hex:255                     # => ff
+println:hex:255                     # => 0xff
 println:"hello".starts:"he"         # => T   (also: ends)
 println:nums:"x=10, y=-3"           # => [10,-3]   every integer in a string
 println:pairwise:[1,2,3]            # => [(1,2),(2,3)]
@@ -427,4 +447,5 @@ println:flatten:[[1,2],[3]]         # => [1,2,3]
 #   s = read:"f.txt"     whole file; lines:"f.txt" gives its lines
 # Other files: import "lib.ns" splices one in (each file only once).
 # Run with --debug to print every assignment as "line: name = value".
+# Run with -s to turn spacing off: whitespace then never affects precedence.
 ```
