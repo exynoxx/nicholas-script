@@ -1,0 +1,19 @@
+# assigning through an index that is an unspaced call
+key x = x%3
+id x = x
+out = [0]**5
+x = 4
+c = T
+c ? out@key:x := 7
+println: out
+println: (out@key:x := 2) + 1
+put g x = { out@g:x = 3 }
+put: id, 4
+println: out
+add g x = { out@g:x += 3; 0 }
+add: id, 4
+println: out
+out@id:c?1:2 = 9                        # an unspaced ternary is the argument's
+println: out
+println: id:y := 4 + 1                  # not an index: := is the argument
+println: y

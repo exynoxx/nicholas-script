@@ -52,7 +52,7 @@ let private readsOf (test: E) : Read list =
     let rec tests (e: E) =
         match e.k with
         | Bin(("&" | "|" | "^"), a, b) -> (tests a; tests b)
-        | Call("not", [ x ]) -> tests x
+        | Call("not", [ x ]) | Seq([], x) -> tests x
         | _ when isTest e -> operands e
         | _ -> value e
     tests test
@@ -128,7 +128,12 @@ let query (undefined: string -> bool) (typeE: E -> E) (test: E) : (S list * E) o
                 elif Desugar.reads r.index |> List.exists elsewhere then None // `(j = i+1; x@j)`: known only at the read
                 else
                     // `t@(#t-i)` where the test assigns t: the assignment comes later, so t is the held collection
-                    let rec unnamed (e: E) = match e.k with Var v when v = r.local -> r.coll | _ -> Desugar.mapE unnamed id e
+                    // (parts already held stay the nodes `subst` knows)
+                    let rec unnamed (e: E) =
+                        match e.k with
+                        | _ when held.ContainsKey e -> e
+                        | Var v when v = r.local -> r.coll
+                        | _ -> Desugar.mapE unnamed id e
                     let part (e: E) value = match e.k with Int _ | Var _ -> [] | _ when held.ContainsKey e -> [] | _ -> [ hold e (subst value) ]
                     let coll = part r.coll r.coll
                     let index = part r.index (unnamed r.index)

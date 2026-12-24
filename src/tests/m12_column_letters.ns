@@ -1,0 +1,10 @@
+# a column's letter is taken where it is declared, not in the whole program
+x = [3,5,4]
+m = ["a"->1, "b"->5]
+println: m@k > 3                        # before the declaration
+g y = x@k > y
+h y = { e(k,b) = [(0,1),(1,2)]; e{x@j > x@k & x@j > y}  }
+println: h: 1
+println: g: 3                           # h's k is h's
+f = { e(u,v) = [(1,2)] }                # a block ending in a declaration gives the value
+println: f

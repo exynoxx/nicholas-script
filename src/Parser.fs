@@ -94,6 +94,8 @@ let private unspaced = 20
 
 type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<string>, params: HashSet<string>, stdAliases: Dictionary<string, string>, nextId: int ref, columns: Columns ref, imports: Imports) =
     let mutable pos = 0
+    /// the operator of the assignment whose left side is being parsed (-1: none)
+    let mutable lvaluesEnd = -1
     /// base-case clauses (`f 0 [a, b] = a`) waiting for f's general definition: arity, guard statements, memo on one of them
     let clauses = Dictionary<string, int * Stmt list * bool>()
     let peek () = tokens.[pos].tok
@@ -101,6 +103,8 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
     let advance () = pos <- pos + 1
     let isSym s = peek () = SYM s
     let accept s = if isSym s then (advance (); true) else false
+    /// Is token j the `_` the lexer put before a section's operator?
+    let insertedAt j = tokens.[j].tok = ID "_" && tokens.[j].line = tokens.[j + 1].line && tokens.[j].col = tokens.[j + 1].col
     let spaced j = tokens.[j].gap || tokens.[j + 1].gap
     /// Records token j's position as e's, for typer errors.
     let mark j (e: Expr) = (setPos e (tokens.[j].line, tokens.[j].col); e)
@@ -237,7 +241,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                     // a filter's last statement is its predicate, so `xs[a@_ = b@_ & c]` compares (earlier statements still
                     // assign), or with commas its buckets
                     elif closer = SYM "]" && p.LastBefore closer
-                         && (match p.AssignAhead() with Some "=" -> true | None | Some ":=" -> p.Ahead(SYM ",") | _ -> false) then
+                         && (match p.AssignAhead() with Some("=", _) -> true | None | Some(":=", _) -> p.Ahead(SYM ",") | _ -> false) then
                         match p.Conditions() with
                         | [ e ] -> SExpr e // no comma, or one inside a call: `xs[f:_,1]`
                         | _ when Seq.exists leaves out -> errAt at "no arrow or ret before a filter's buckets: write the condition as a test, e.g. xs[_<0, >9, _]"
@@ -405,9 +409,9 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
             SColumns(x, cols, rhs)
         | None ->
         match p.AssignAhead() with
-        | Some "=" ->
-            let lvs = p.LValues()
-            advance ()
+        | Some("=", op) ->
+            let lvs = p.LValues op
+            expect "="
             match lvs with
             | [ EVar f ] when isSym "{" || isSym "?[" || ((peek () = ID "memo" || peek () = ID "once") && tokens.[pos + 1].tok = SYM ":") -> fnames.Add f |> ignore
             | _ -> ()
@@ -430,18 +434,18 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
             | _ when lazy' -> errAt lazyAt "lazy marks a function: lazy f x = … or lazy f = {…}"
             | [ EVar a ], [ EVar _ ] when stdAliases.ContainsKey a -> SExpr(EInt 0L)
             | _ -> SAssign(lvs, rhs)
-        | Some op when op <> ":=" ->
-            let lv = p.LValues().Head
-            advance ()
+        | Some(op, at) when op <> ":=" ->
+            let lv = (p.LValues at).Head
+            expect op
             SCompound(op.Substring(0, op.Length - 1), lv, p.Expr())
         | _ ->
             let e = p.Expr()
             if accept "~{" then SWhile(e, p.Block "}") else SExpr e
 
-    /// Is the token before pos inside a ternary's then-branch at this bracket depth: an earlier `?` of the
+    /// Is token `at` inside a ternary's then-branch at this bracket depth: an earlier `?` of the
     /// statement that no `:` answers yet? A `:` right after a function or parameter name is a call, not an answer.
-    member p.InThen() =
-        let mutable k, d, pending, colons = pos - 2, 0, 0, 0
+    member p.InThen(at: int) =
+        let mutable k, d, pending, colons = at - 1, 0, 0, 0
         while k >= 0 && tokens.[k].tok <> TERM && d >= 0 do
             match tokens.[k].tok with
             | SYM(")" | "]" | "}") -> d <- d + 1
@@ -452,6 +456,14 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
             | _ -> ()
             k <- k - 1
         pending > 0
+
+    /// Is the name at token j called, `f:`? A parameter may be a block passed in (`apply f x = f: x`, `{_1: _2}`), except
+    /// where the `:` ends the then-branch of a ternary (`c ? a : b`, `_ > 3 ? _ : 0`).
+    member p.IsCall(j: int) =
+        match tokens.[j].tok with
+        | ID name when tokens.[j + 1].tok = SYM ":" ->
+            isFunc name || ((isParam name || (name.StartsWith "_" && Seq.forall System.Char.IsAsciiDigit (name.Substring 1))) && not (p.InThen j))
+        | _ -> false
 
     /// `name param {param} =` starts a function definition: Some(name, params, index of `=`).
     /// A param is a name or `(a, b, …)`, which unpacks a tuple or array argument (`_` skips an element).
@@ -632,8 +644,8 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         pos <- saved
         r
 
-    /// Does `lvalue {, lvalue} =` (or `lvalue op=`) start here? Walks the tokens LValues would take; Some the operator.
-    member p.AssignAhead() : string option =
+    /// Does `lvalue {, lvalue} =` (or `lvalue op=`) start here? Walks the tokens LValues would take; Some(operator, its index).
+    member p.AssignAhead() : (string * int) option =
         let tok j = tokens.[j].tok
         // past one token, or a whole bracket group
         let skip j =
@@ -648,18 +660,20 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                     j <- j + 1
                 j
             | _ -> j + 1
-        // past the arguments of an unspaced call: up to what ends it (see Args)
+        // past the arguments of an unspaced call: up to what ends it (see Args); None if a spaced `g: ` in them takes the rest
         let rec args j =
             match tok j with
-            | TERM | EOF | SYM(")" | "]" | "}" | "?" | "?[" | "=>" | ":=") -> j
-            | SYM s when compounds.Contains s -> j
-            | t when level t > 0 && spaced j -> j
+            | TERM | EOF | SYM(")" | "]" | "}" | "=>") -> Some j
+            | SYM("?" | "?[") when spaced j -> Some j
+            | SYM s when s = ":=" || compounds.Contains s -> Some j
+            | t when level t > 0 && spaced j -> Some j
+            | ID _ when tok (j + 1) = SYM ":" && spaced (j + 1) && (tok (j - 1) = SYM "." || p.IsCall j) -> None
             | _ -> args (skip j)
         // an index operand: prefixes, a Base (a spaced `f: ` call there swallows any `=`), maybe `..` and a range end
         let rec atom j =
             match tok j with
             | SYM("-" | "#") -> atom (j + 1)
-            | ID f when tok (j + 1) = SYM ":" -> if isFunc f && not (spaced (j + 1)) then Some(args (j + 2)) else None
+            | ID _ when tok (j + 1) = SYM ":" -> if p.IsCall j && not (spaced (j + 1)) then args (j + 2) else None
             | _ -> Some(skip j)
         let rec rangeEnd j =
             atom j |> Option.bind (fun j -> match tok j with SYM("+" | "-" | "*" | "**" | "/" | "%") when not (spaced j) -> rangeEnd (j + 1) | _ -> Some j)
@@ -674,13 +688,17 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         | _ when tok pos = SYM "(" ->
             // `(a,b) = t`: a parenthesised destructuring
             match lvs (pos + 1) 1 with
-            | Some(j, n) when n > 1 && tok j = SYM ")" && tok (j + 1) = SYM "=" -> Some "="
+            | Some(j, n) when n > 1 && tok j = SYM ")" && tok (j + 1) = SYM "=" -> Some("=", j + 1)
             | _ -> None
-        | Some(j, _) when tok j = SYM "=" -> Some "="
-        | Some(j, 1) -> (match tok j with SYM op when op = ":=" || compounds.Contains op -> Some op | _ -> None)
+        | Some(j, _) when tok j = SYM "=" -> Some("=", j)
+        | Some(j, 1) -> (match tok j with SYM op when op = ":=" || compounds.Contains op -> Some(op, j) | _ -> None)
         | _ -> None
 
-    member p.LValues() =
+    /// The left side of the assignment whose operator AssignAhead found at `op`: in `out@key:x := 1` the call's argument is
+    /// x, not `x := 1`.
+    member p.LValues(op: int) =
+        let saved = lvaluesEnd
+        lvaluesEnd <- op
         let one () =
             match peek () with
             // any name may be (re)defined, so user functions can shadow built-ins; implicit names never
@@ -698,6 +716,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         let rest = ResizeArray [ one () ]
         while accept "," do rest.Add(one ())
         if paren then expect ")"
+        lvaluesEnd <- saved
         List.ofSeq rest
 
     /// A call's arguments, from its `:`. `f: a + b` takes everything; `f:a + b` only unspaced operators, so ` +` ends
@@ -711,7 +730,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         let items = ResizeArray [ p.ExprFrom min ]
         while accept "," do
             // the lexer put a section's `_` before this operator: `xs[f:_, >p]` means a second bucket, but f takes it
-            if peek () = ID "_" && tokens.[pos + 1].line = line () && tokens.[pos + 1].col = tokens.[pos].col then
+            if insertedAt pos then
                 errAt (pos + 1) $"a call takes everything after its ':' as arguments; before another test, write it in parentheses: (f: x), {describeTok(tokens.[pos + 1].tok).Trim '\''} …"
             items.Add(p.ExprFrom min)
         List.ofSeq items
@@ -721,12 +740,13 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
     /// An expression of the operators that bind at least as tightly as `min` (see Power), `?` and `?[` included.
     member p.ExprFrom(min: int) : Expr =
         // `lv := e` assigns inside an expression (a ternary branch, a filter); its value is lv's new value
-        if p.AssignAhead() = Some ":=" then
-            let lv = p.LValues().Head
-            advance ()
+        match p.AssignAhead() with
+        | Some(":=", op) when op <> lvaluesEnd ->
+            let lv = (p.LValues op).Head
+            expect ":="
             let e = p.Expr()
             EGroup [ SAssign([ lv ], [ e ]); SExpr lv ]
-        else
+        | _ ->
         let c = p.Binary(min, min)
         let j = pos
         if min > 0 && spaced pos then c
@@ -810,9 +830,8 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                 match op with
                 | SYM op ->
                     // a section `{=2}` (the lexer inserts `_` at the operator's position) compares; see `compared`
-                    let section = j > 0 && e = EVar "_" && tokens.[j - 1].line = tokens.[j].line && tokens.[j - 1].col = tokens.[j].col
                     let e = mark j (EBin(op, e, right))
-                    if section then compared e else e
+                    if j > 0 && insertedAt (j - 1) then compared e else e
                 | _ -> EHas(right, e) // `x in xs` is `xs @? x`
             let next = p.Power()
             if next = power && level op = Comparison then
@@ -986,10 +1005,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                     sub.InterpExpr())
             |> EInterp
         | ID name when isFunc name && isSym ":" -> markCall callMark name (p.Args())
-        // a parameter may be a block passed in (`apply f x = f: x`, `{_1: _2}`), except where the `:` ends the
-        // then-branch of a ternary (`c ? a : b`, `_ > 3 ? _ : 0`)
-        | ID name when isSym ":" && (isParam name || (name.StartsWith "_" && Seq.forall System.Char.IsAsciiDigit (name.Substring 1)))
-                       && not (p.InThen()) ->
+        | ID name when p.IsCall at ->
             ECall(callMark + name, p.Args())
         | ID name when zeroArity.Contains name && isFunc name -> ECall(nameMark + name, [])
         | ID name -> EVar name

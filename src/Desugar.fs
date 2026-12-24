@@ -311,7 +311,8 @@ and private stmt1 env (s: Stmt) : S list =
     | SAssign([ lv ], [ e ]) -> assign lv (ex e)
     | SColumns(x, cs, e) ->
         for c in cs do if c <> "_" then columnDecls.[c] <- (x, cs)
-        assign (EVar x) (ex e)
+        // first, so that the assignment stays the last statement: a block ending in it gives its value
+        Do(mk (Call("%columns", [ for c in cs -> mk (Str c) ]))) :: assign (EVar x) (ex e) // see Typer.undefined
     | SAssign(lvs, [ e ]) ->
         match e with
         | EIter(IBucket n, _, _) when n <> lvs.Length -> fail line $"{lvs.Length} names on the left but the filter has {n} buckets"
@@ -336,7 +337,7 @@ and private stmt1 env (s: Stmt) : S list =
     | SCompound(op, lv, e) ->
         // `ok |= x@i > 3`: the right side is a query by itself (Unknowns.fs), ok isn't part of its test
         let v = ex e
-        assign lv (mk (Bin(op, ex lv, (if isTest v then mk (Seq([], v)) else v))))
+        assign lv (mk (Bin(op, ex lv, (if isTest v then mk (Call("%query", [ v ])) else v))))
 
 /// Debug mode: after every assignment to a user variable, `println:"line: x = "+x`.
 let rec private debugE (e: E) : E =

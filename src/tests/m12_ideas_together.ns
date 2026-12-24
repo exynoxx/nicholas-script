@@ -1,0 +1,39 @@
+# spacing (18), unknowns (19), columns (20) and buckets (23) in one program
+e(u,v,w) = [(0,1,4),(0,2,1),(2,1,2)]
+x = [3,5,4,4,1,6]; d = [5,6,7]
+f a = a+1
+max2 a b = a>b ? a : b
+# spacing + unknowns
+println: x@i+1 > 4 & i < 3
+println: x@i > x@(i + 1)
+println: #(x@i > 3)+1 * 2
+println: !x@i > 3
+# spacing + columns
+println: e{u+v * w}
+println: e[u+v > 1 & w<2]{w}
+println: e{max2:u,v + 1}
+println: e${w}{f:w-1 + f:u-1}
+# spacing + buckets
+println: x[<4-1, >4 + 1, _]
+println: x[_+1 * 2 < 8, _]
+# unknowns + columns: k ranges, the columns are the element's
+println: e{d@k > w+3}
+println: e[#(d@k > w + 3) > 1]{w}
+println: e@k@0 = 0
+# unknowns + buckets: a query in a test asks "is there any"; buckets are indexed by a query
+println: (x@k > 3)[<2, _]
+println: x[<4, #(d@k = _) > 0, _]
+lo,hi = x[<4, _]
+println: hi@k > 4
+b = x[<4, _]
+println: b@k@0 = 3
+# columns + buckets
+println: e[u=0, v = 1]
+a,c = e[u+v > 2, _]
+println: a
+println: c
+println: e[t = u+v; t>2, t=2]
+println: e[u=0]${w}[v=1, v=2]{#_}
+println: "{x[<4, _]@0} {x@k > 5} {#(x@k > 3)+1 * 2}"
+# all together
+println: "{e[#(d@k > w+3)+1 > 2, u=2]{#_}} {e[u=0, _]@0{_3}} {e{u+v * w}}"

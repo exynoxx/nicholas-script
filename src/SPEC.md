@@ -250,7 +250,8 @@ x@i > 9 ? "some" : "none"                # as a condition: is there any?
   `i = 0 | x@(i-1) < x@i` never gives 0.
 - `!` negates the test: `!(x@i > 9)` gives where x is not over 9. "None is over 9" is `#(x@i > 9) = 0`.
 - **A letter with a value is a variable**, including one left by an earlier block (`xs{k = _; …}`), and a letter alone in a test
-  (`k > 3`) indexes nothing: an error. In a map, filter, fold… block `i` is the block's index (above): use another letter there, `g{_@k > 2}`.
+  (`k > 3`) indexes nothing: an error. A function decides at its first call whether a letter has a value; a later `k = 0` outside doesn't change it.
+  A column's name (Columns, below) is no unknown either, from its declaration to the end of the function it is in. In a map, filter, fold… block `i` is the block's index (above): use another letter there, `g{_@k > 2}`.
 - A test in a block is its own query: `#x[_ = x@k]` counts all of x, as every `_` is somewhere in x. With k ranging outside the
   block, `x@k > 0 & #x[_ = x@k] > 1` gives the positions of duplicates.
 - Not queries: an assignment (`x@i = y@i` at the start of a statement, `:=`, `+=`), a value without a test (`x@i * y@i`),
@@ -378,7 +379,8 @@ e[v=1]${w}{"{u}->{v}"}     # ["2->1","0->1"]
   (`e{u = 1}` is an error; `e{(u = 1)}` compares). In a nested block the outer element's names stay visible (unlike
   `_1`), unless the inner block's own columns have the same names: `e{p = v; e[u=p]{w}}`.
 - The number of names must match the size of the tuples (a compile error where a name is used); array elements are
-  not checked. Over a map the names are parts of the value, also in and after `m${…}`, where `_` is the (key, value) pair.
+  not checked. Over a PQ of tuples the names are parts of `_`, the value without the priority (that is `@`): `q(r,c) = PQ[(0,(1,2))]`.
+  Over a map the names are parts of the value, also in and after `m${…}`, where `_` is the (key, value) pair.
 - `f (a,b) = …` with a space, `f(a) = …` with one name, a further parameter, or `memo`/`once`/`lazy` in front is still a function.
 
 ### Compound assignment

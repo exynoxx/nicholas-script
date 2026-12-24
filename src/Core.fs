@@ -67,6 +67,7 @@ let rec isTest (e: E) =
     match e.k with
     | Bin(("&" | "|" | "^"), a, b) -> isTest a || isTest b
     | Bin(("=" | "!=" | "<" | ">" | "<=" | ">="), _, _) | Call(("has" | "not"), _) -> true
+    | Seq([], x) -> isTest x // `(_ = x)`, a section `{=x}` (Parser.compared)
     | _ -> false
 
 let rec showTy t =
