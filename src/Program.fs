@@ -217,6 +217,7 @@ commands:
 
 options:
   --debug                   println every assignment as `line: name = value`
+  -s                        spacing off: whitespace doesn't affect precedence: a+b * c = a+(b*c), f:a + b = f:(a+b)
   --c                       build/run/test through the C backend ($CC, default cc) instead of LLVM
 
 environment:
@@ -254,6 +255,7 @@ let main argv =
         | ex -> (Console.Error.WriteLine($"{path}: error: {ex.Message}"); 1)
     useC <- flag "--c"
     Desugar.debug <- flag "--debug"
+    Parser.spacing <- not (flag "-s")
     match positional with
     | [ path ] when path.EndsWith ".ns" -> runFile path
     | [ "test" ] -> test "tests"

@@ -9,6 +9,7 @@ sync with syntax changes); tour: `README.md`.
 ```shell
 cd src
 dotnet run -c Release -- test tests        # golden tests: tests/*.ns vs *.out (stdin from *.in)
+dotnet run -c Release -- test tests/no_spacing -s   # programs for the option that turns spacing-as-precedence off
 dotnet run -c Release -- test examples     # bigger programs (Dijkstra, BFS, ...)
 dotnet run -c Release -- <stage> f.ns      # tokens | ast | core | typed | repr | ll — dump one stage
 NS_ASAN=1 dotnet run -c Release -- f.ns    # ASan/LSan: checks reference counting

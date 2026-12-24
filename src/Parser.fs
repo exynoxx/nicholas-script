@@ -92,6 +92,9 @@ let private level (t: Tok) =
 /// tighter than every operator with some.
 let private unspaced = 20
 
+/// `ns -s` turns that off: whitespace then never matters, only the levels above.
+let mutable spacing = true
+
 type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<string>, params: HashSet<string>, stdAliases: Dictionary<string, string>, nextId: int ref, columns: Columns ref, imports: Imports) =
     let mutable pos = 0
     /// the operator of the assignment whose left side is being parsed (-1: none)
@@ -105,7 +108,10 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
     let accept s = if isSym s then (advance (); true) else false
     /// Is token j the `_` the lexer put before a section's operator?
     let insertedAt j = tokens.[j].tok = ID "_" && tokens.[j].line = tokens.[j + 1].line && tokens.[j].col = tokens.[j + 1].col
-    let spaced j = tokens.[j].gap || tokens.[j + 1].gap
+    /// Does the operator (or a call's `:`) at token j bind tighter for having no whitespace around it?
+    let tight j = spacing && not (tokens.[j].gap || tokens.[j + 1].gap)
+    /// Does the operator at token j belong to the range end before it: `0..n-1`, but not `0..n - 1`?
+    let inRange j = tight j || not spacing
     /// Records token j's position as e's, for typer errors.
     let mark j (e: Expr) = (setPos e (tokens.[j].line, tokens.[j].col); e)
     /// Fails at token j; a missing thing at the end of a line is reported after the line's last token.
@@ -664,19 +670,19 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         let rec args j =
             match tok j with
             | TERM | EOF | SYM(")" | "]" | "}" | "=>") -> Some j
-            | SYM("?" | "?[") when spaced j -> Some j
+            | SYM("?" | "?[") when not (tight j) -> Some j
             | SYM s when s = ":=" || compounds.Contains s -> Some j
-            | t when level t > 0 && spaced j -> Some j
-            | ID _ when tok (j + 1) = SYM ":" && spaced (j + 1) && (tok (j - 1) = SYM "." || p.IsCall j) -> None
+            | t when level t > 0 && not (tight j) -> Some j
+            | ID _ when tok (j + 1) = SYM ":" && not (tight (j + 1)) && (tok (j - 1) = SYM "." || p.IsCall j) -> None
             | _ -> args (skip j)
         // an index operand: prefixes, a Base (a spaced `f: ` call there swallows any `=`), maybe `..` and a range end
         let rec atom j =
             match tok j with
             | SYM("-" | "#") -> atom (j + 1)
-            | ID _ when tok (j + 1) = SYM ":" -> if p.IsCall j && not (spaced (j + 1)) then args (j + 2) else None
+            | ID _ when tok (j + 1) = SYM ":" -> if p.IsCall j && tight (j + 1) then args (j + 2) else None
             | _ -> Some(skip j)
         let rec rangeEnd j =
-            atom j |> Option.bind (fun j -> match tok j with SYM("+" | "-" | "*" | "**" | "/" | "%") when not (spaced j) -> rangeEnd (j + 1) | _ -> Some j)
+            atom j |> Option.bind (fun j -> match tok j with SYM("+" | "-" | "*" | "**" | "/" | "%") when inRange j -> rangeEnd (j + 1) | _ -> Some j)
         let operand j = atom j |> Option.bind (fun j -> if tok j = SYM ".." then rangeEnd (j + 1) else Some j)
         let rec indices j = if tok j = SYM "@" || tok j = SYM "@%" then operand (j + 1) |> Option.bind indices else Some j
         let rec lvs j n =
@@ -722,7 +728,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
     /// A call's arguments, from its `:`. `f: a + b` takes everything; `f:a + b` only unspaced operators, so ` +` ends
     /// the call. Commas always continue it, however they are spaced.
     member p.Args() =
-        let min = if spaced pos then 0 else unspaced
+        let min = if tight pos then unspaced else 0
         advance ()
         p.ExprList min
 
@@ -749,7 +755,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         | _ ->
         let c = p.Binary(min, min)
         let j = pos
-        if min > 0 && spaced pos then c
+        if min > 0 && not (tight pos) then c
         elif accept "?" then
             let a = p.ExprFrom min
             mark j (if accept ":" then ETern(c, a, p.ExprFrom min) else onlyIf c a)
@@ -810,8 +816,8 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
     member p.Power() =
         match level (peek ()) with
         | 0 -> 0
-        | l when spaced pos -> l
-        | l -> l + unspaced
+        | l when tight pos -> l + unspaced
+        | l -> l
 
     /// Operands joined by binary operators that bind at least as tightly as `min`. `floor` is the `min` of the whole
     /// expression: 0, or `unspaced` in the arguments of an unspaced call, which no spaced operator is part of.
@@ -969,7 +975,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
     member p.RangeEnd() =
         let rec leftAssoc ops next =
             let mutable e = next ()
-            while List.exists isSym ops && not (spaced pos) do
+            while List.exists isSym ops && inRange pos do
                 let j = pos
                 let (SYM op) = peek ()
                 advance ()

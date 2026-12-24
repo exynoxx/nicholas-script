@@ -88,6 +88,7 @@ operators spaced alike the table applies, so `a+b*c` = `a + b * c` = `a+(b*c)`. 
   `??`, `?` or `?[` ends it: `fib:n-1 + fib:n-2` is `(fib:(n-1)) + (fib:(n-2))`, `odd:x ? a : b` tests `odd:x`. `f: a + b` takes everything.
   Commas continue it either way, spaced or not: `max:a, b + 1` is `(max:a,b) + 1`. An index may be one: `out@key:x += 1` assigns `out@(key:x)`. So `println:a + b` is an error (println gives no value): write `println: a + b`.
 - `..` always stays at level 0, and only unspaced operators belong to its end: `0..n-1` is `0..(n-1)`, `0..n - 1` is `(0..n) - 1`.
+- `ns -s` turns this off, on any command: whitespace then never matters, `f:a + b` is `f:(a+b)` and `0..n - 1` is `0..(n-1)`. It covers the whole program, imports included.
 
 | Level | Ops | Assoc |
 |-------|-----|-------|

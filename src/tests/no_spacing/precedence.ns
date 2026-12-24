@@ -1,0 +1,19 @@
+# run with -s: whitespace around an operator or a call's ":" changes nothing
+a = 2; b = 3; c = 4; n = 4
+sq x = x*x
+println: (a+b * c, a + b*c, a+b*c)
+println: (20 - a+b, 20-a + b)
+println:sq:a + 1
+println: sq: a + 1
+println: 0..n - 1
+println: 0..n-1
+println: [1,2]{*2 + 1}
+println: !a = b
+fib 0 = 0
+fib 1 = 1
+fib n = (fib:n-1) + fib:n-2
+println: fib: 20
+xs = [3,5,9,1,1,2,6,4]
+println: xs[<a + 1, _]
+println: xs@k%2 = 0
+println: "{a+b * c}"
