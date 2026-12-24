@@ -1,0 +1,40 @@
+# spacing is precedence: an operator without whitespace around it binds tighter than one with some
+a = 2; b = 3; c = 4
+println: a+b * c               # (a+b)*c
+println: a + b*c
+println: a+b*c                 # one spacing class: the usual table
+println: a + b * c
+println: 20 - a+b              # 20-(a+b)
+println: 2 ^^ a+1
+println: 1 << a+1 * 2          # 1 << ((a+1)*2)
+println: a+b -1                # whitespace on one side is enough
+println: [a -b*c, a* b+1]      # a - b*c, a * (b+1)
+println: (a+b * c) + 1         # brackets start afresh
+println: ([a+b * c, 1], "{a+b * c}")
+println: a+b *
+  c
+# comparisons and logic
+println: [a=2 & b=3, a = 2&b=3]  # the second: a = (2&(b=3))
+println: a<b = T               # (a<b) = T
+# ! takes a whole comparison, spaced or not, but no logic
+println: [!a = b, !a=b, !a+1 = b, !T&F, !T & F, !!a = b]
+xs = [1,5,9]
+println: T&!a in xs
+# sections: the space before the operator means nothing
+println: [[1,2]{*2 + 1}, [1,2]{ *2 + 1}, [1,2]{* 2+1}]
+println: [1,2,3][>1 & _<3]
+# a range is still an atom: a spaced operator after it works on the array
+println: [0..a+1, 0..a + 1]
+# postfix forms, prefixes, ternaries and calls don't look at spacing
+println: (xs [>1] {+1}, #xs + 1, -a + 1, a>1?b:c + 1)
+m = [->]??0
+println: m@1 + 1
+# an arrow's leading comparison is `_` written in front, in every arrow; the space before it means nothing
+println: [2,4,9]{ 0 => 0; >2 & _<9 => 1; >8 = T => 2; 3 }
+println: [2,4,9] ?[ >2 & _<9; 2 ]
+println: [2,4,9]{ >a+b => "big"; > a + 1 => "mid"; "small" }
+g n<a+b = "lt"
+g n = "ge"
+h n < 2=n
+h n = 7
+println: ((g:4), (g:5), (h:1), h:2)

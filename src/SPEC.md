@@ -75,9 +75,19 @@ int:"42"      float:x     str:3.5     bool:n
 
 ### Precedence (high → low)
 
+**Spacing first**: a binary operator (levels 3–8.5) with no whitespace on either side binds tighter than every one with
+whitespace on at least one side: `a+b * c` is `(a+b)*c`, `20 - a+b` is `20-(a+b)`, and `a -b*c` is `a - (b*c)`. Among
+operators spaced alike the table applies, so `a+b*c` = `a + b * c` = `a+(b*c)`. Brackets, blocks and `{…}` in a string start afresh.
+- A line break counts as whitespace. The space before a section's operator doesn't: `{ *2 + 1}` = `{*2 + 1}` = `(_*2)+1`.
+- Not affected: prefix `-` `#`, postfix forms (`xs [>0]`), `=` as assignment, `? :` (always looser than any binary operator).
+- An arrow's or match arm's leading comparison (§5) is a comparison with `_` written in front: `>2 & _<5 => v` tests `_>2 & _<5`.
+  So `>a + 1` is `(_>a) + 1`; write `>a+1`.
+- `!` always takes a whole comparison: `!a = b` = `!a=b` = `!(a=b)`; `!a&b` = `(!a)&b`.
+- `..` always stays at level 0, and only unspaced operators belong to its end: `0..n-1` is `0..(n-1)`, `0..n - 1` is `(0..n) - 1`.
+
 | Level | Ops | Assoc |
 |-------|-----|-------|
-| 0 primary | `a..b` range (start is an atom; end is `+ - * ** / %` over atoms, so `0..n-1` ends at n-1; postfix `{}` `[]` `/+` still apply to the range) | none |
+| 0 primary | `a..b` range (start is an atom; end is `+ - * ** / %` over atoms, so `0..n-1` ends at n-1, unspaced; postfix `{}` `[]` `/+` still apply to the range) | none |
 | 1 postfix | `x{…}` map, `x[…]` filter, `x${…}` sort, `x%{…}` once, `x/{…}` `x/op` fold, `x\{…}` `x\op` scan, `x@i` index, `x@%i` wrap-around index, `.name` method call; `x'` previous iteration (part of the name) | left |
 | 2 prefix  | `-x` `#x` (length) | right |
 | 3 power   | `^^` | right |
@@ -544,6 +554,7 @@ n = int:read; println: 1..(n+1)/*                       # factorial
 ```
 
 ## 9. Grammar (EBNF)
+The binary levels (`logic` … `pow`) hold twice: with spaced operators, whose innermost operand is a `logic` with unspaced ones (§3).
 ```
 program   = { stmt TERM } ;
 TERM      = NEWLINE | ";" ;

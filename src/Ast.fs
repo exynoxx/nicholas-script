@@ -61,7 +61,9 @@ type Tok =
     | TERM
     | EOF
 
-type Token = { tok: Tok; line: int; col: int }
+/// `gap`: whitespace or a line break separates it from the token before it. Never set on the first token of a statement,
+/// bracket or list item: the space before a leading operator (`{ *2}`, `; >9 => …`) means nothing.
+type Token = { tok: Tok; line: int; col: int; gap: bool }
 
 type IterKind =
     | IMap

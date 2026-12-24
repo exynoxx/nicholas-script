@@ -30,7 +30,8 @@ let lex (src: string) (startLine: int) (startCol: int) : Token list =
     let mutable lineStart = 1 - startCol // index of the current line's first character
     // where the token being lexed starts
     let mutable tokLine, tokCol = line, 0
-    let mark () = (tokLine <- line; tokCol <- i - lineStart + 1)
+    let mutable tokGap = false
+    let mark () = (tokLine <- line; tokCol <- i - lineStart + 1; tokGap <- i > 0 && Char.IsWhiteSpace src.[i - 1])
     let mutable sectionPending = false
     let mutable stmtIndent = 0 // indentation of the line the current statement starts on
     let at k = if i + k < n then src.[i + k] else '\000'
@@ -53,12 +54,17 @@ let lex (src: string) (startLine: int) (startCol: int) : Token list =
     let assignedFn () =
         toks.Count >= 2 && last () = SYM "=" && (match toks.[toks.Count - 2].tok with ID _ -> true | _ -> false)
     let add t =
+        let gap =
+            match last () with
+            | TERM | SYM "," -> false
+            | SYM s when s.EndsWith "(" || s.EndsWith "[" || s.EndsWith "{" -> false
+            | _ -> tokGap
         if sectionPending then
             sectionPending <- false
             match t with
-            | SYM s when sectionOps.Contains s -> toks.Add { tok = ID "_"; line = tokLine; col = tokCol }
+            | SYM s when sectionOps.Contains s -> toks.Add { tok = ID "_"; line = tokLine; col = tokCol; gap = gap }
             | _ -> ()
-        toks.Add { tok = t; line = tokLine; col = tokCol }
+        toks.Add { tok = t; line = tokLine; col = tokCol; gap = gap }
     // stmtIndent when each open bracket opened: a bracket's lines don't change the statement's indentation
     let indents = Stack<int>()
     let sym s =
