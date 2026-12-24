@@ -1,0 +1,2 @@
+2: error: cannot assign to 'u': it names a column here
+2 | e{u = 3; println: u}

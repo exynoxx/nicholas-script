@@ -97,11 +97,13 @@ type Expr =
     | EOnce of Expr * Stmt list // `x%{…}`: map that skips elements already seen
     | EBlock of int * string list list * Stmt list // id, named params (`f a (b, c) = …`; a group unpacks), body
     | EGroup of Stmt list               // (s1; s2; value)
+    | EColumns of Expr * string list * string option // a block's source whose elements' parts have names; for one sorted by `${}`, the variable it came from
     | EMatch of string * Expr * Expr    // "filter" `x ?[]`: subject, arms (`_` = the element)
 
 and Stmt =
     | SAssign of Expr list * Expr list
     | SCompound of string * Expr * Expr
+    | SColumns of string * string list * Expr // `e(u,v) = x`: names the parts of e's elements in the blocks over e
     | SWhile of Expr * Stmt list
     | SExpr of Expr
     | SLine of int
@@ -164,6 +166,7 @@ let rec showExpr (e: Expr) : string =
     | EOnce(src, body) -> $"EOnce({showExpr src}, {showStmts body})"
     | EBlock(id, ps, body) -> $"EBlock({id}, {ps}, {showStmts body})"
     | EGroup body -> $"EGroup {showStmts body}"
+    | EColumns(x, cs, _) -> $"EColumns({showExpr x}, {cs})"
     | EMatch(kind, x, arms) -> $"EMatch({kind}, {showExpr x}, {showExpr arms})"
 
 and showStmt (s: Stmt) : string =
@@ -171,6 +174,7 @@ and showStmt (s: Stmt) : string =
     match s with
     | SAssign(lvs, es) -> $"SAssign([{list lvs}], [{list es}])"
     | SCompound(op, lv, e) -> $"SCompound({op}, {showExpr lv}, {showExpr e})"
+    | SColumns(x, cs, e) -> $"SColumns({x}, {cs}, {showExpr e})"
     | SWhile(c, body) -> $"SWhile({showExpr c}, {showStmts body})"
     | SExpr e -> $"SExpr {showExpr e}"
     | SLine n -> $"SLine {n}"

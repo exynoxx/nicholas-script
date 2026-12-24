@@ -375,6 +375,11 @@ and private typeAt (e: E) : E =
             | None when name = "true" || name = "false" -> err ($"undefined variable '{name}': booleans are T and F")
             | None ->
                 let rec names (f: Frame) = Seq.append f.vars.Keys (match f.parent with Some p -> names p | None -> Seq.empty)
+                match Desugar.columnDecls.TryGetValue name with
+                | true, (e, cols) ->
+                    let cols = String.concat "," cols
+                    err $"undefined variable '{name}': as a column of {e}({cols}) it is only known in a block written directly over '{e}' (to define a function, put a space before the parameters: {e} ({cols}) = …)"
+                | _ -> ()
                 err ($"undefined variable '{name}'" + didYouMean name (names cur))
         | Arr [] ->
             let h = newHole ()
@@ -578,6 +583,13 @@ and private typeAt (e: E) : E =
         // --debug of a block variable: typing the bare `f` would call it
         | Call("debug", [ _; { k = Var n } ]) when (match lookup n with Some u -> (match resolve varTy.[u] with TFn _ -> true | _ -> false) | None -> false) ->
             typed (Int 0L) TInt
+        | Call("%column", x :: k :: { k = Int n } :: sorted) -> // part k of an element of `e(u,v,w) = …`, which names n columns
+            let isMap = sorted |> List.exists (fun e -> match resolve (typeE e).t with TMap _ -> true | _ -> false)
+            let x = if isMap then typeIndex (typeE x) (typed (Int 1L) TInt) else typeE x // a map sorts as (key, value) pairs
+            match resolve x.t with
+            | TTup ts when ts.Length <> int n -> err $"{n} columns are named but the elements are tuples of {ts.Length} values"
+            | TInt | TFloat | TBool as t -> err $"{n} columns are named but the elements are {showT t}"
+            | _ -> typeIndex x (typeE k)
         | Call("len", [ { k = Iter it } ]) when (it.kind = IFilter || it.kind = IMap) && (lookup "len").IsNone -> typeIter it None true None
         | Call("set", [ { k = Iter it } ]) when (it.kind = IFilter || it.kind = IMap) && (lookup "set").IsNone -> typeIterInto true it None false None
         | Call(name, args) ->

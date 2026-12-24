@@ -1,0 +1,16 @@
+g = ["ab","cd"]
+s = %[(9,9)]
+ps = [(0,0),(0,1),(1,0)]
+c = "a"
+println: ps[g@_1@_2 = c]
+println: ps[g@_1@_2 = c & !(_ in s)]
+x = 1
+println: [1,2,3][t = _; t = 2 | x = 2]
+println: [1,2,3][x = 2 | _ = 3;]
+println: x
+println: [(1,2),(3,4)][(1,2) = _]
+a = 1; b = 2
+println: [(1,2),(3,4)][(a,b) = _]
+f max = [1,2,3][max = _]                # a parameter named like a function
+println: f:2
+println: max:4,5

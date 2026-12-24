@@ -93,7 +93,7 @@ int:"42"      float:x     str:3.5     bool:n
 | 11 assign | `x = e`, `a,b = b,a`; `x := e` inside an expression | right |
 
 `=` in expression position is equality; at statement start with an lvalue on the left it is assignment. A statement `a = b` whose left side isn't an lvalue (`3 = x`, `(x) = 3`, `T = 5`) is an error unless it is a block's last statement (its value).
-A filter's last statement is its predicate, so there `=` compares too: `(0..3)[a@_ = b@_]` keeps the indices where
+A filter's last statement is its predicate, so there `=` compares too, with the precedence of a comparison (`[g@_ = 1 & c]` is `[(g@_ = 1) & c]`): `(0..3)[a@_ = b@_]` keeps the indices where
 `a` and `b` agree (earlier statements still assign: `xs[t = _*2; t > 4]`).
 
 `lvalue := e` assigns anywhere an expression goes, and its value is the new value: `c ? d@k := v`,
@@ -312,6 +312,29 @@ Lexing/typing rules for collections:
   "{k}:{vs/","}" = "x:b1,b2"          # k = "x", vs = ["b1","b2"]
   lines{"{a} -> {b}" = _; g@a ++= b}
   ```
+
+### Columns
+`e(u,v,w) = xs`, with **no space** before the `(`, assigns xs to e and names the parts of its elements in every block
+written directly over `e`: map, filter, filter-map, fold, scan, `${}` and `%{}`.
+```
+e(u,v,w) = [(0,1,4),(0,2,1),(2,1,2)]
+e[u=0]{w}/+                # 5: same as e[_1=0]{_3}/+
+e[v=1]${w}{"{u}->{v}"}     # ["2->1","0->1"]
+```
+- A name stands for `_1`, `_2`, …: it is replaced at compile time and costs nothing. `_` in the list skips a part (`e(_,v) = …`),
+  and `u'` is the previous element's u.
+- A filter `e[…]`, `e ?[…]`, a sort `e${…}` and a slice `e@a..b` keep the elements, so the next block sees the names too. A map
+  ends them, as does any function (`e.rev{u}`, `e.sortby:{u}`), a `?[ ]` arm, and another variable (`f = e`): name them again, `f(u,v,w) = e`.
+- The names belong to the variable e, from the declaration to the end of the enclosing block, in the order of the source
+  text: they stay after `e = …` and `e ++= …`, and a new `e(a,b,c) = …` replaces them. A parameter can be named the
+  same way: `f e = { e(u,v) = e; e{u} }`.
+- Inside the block a column hides a variable or function of the same name (`.max` still reaches the function), but using a name that is both a
+  column and a parameter in scope is a compile error (`g u = e[v>u]`: rename one). A column can't be assigned
+  (`e{u = 1}` is an error; `e{(u = 1)}` compares). In a nested block the outer element's names stay visible (unlike
+  `_1`), unless the inner block's own columns have the same names: `e{p = v; e[u=p]{w}}`.
+- The number of names must match the size of the tuples (a compile error where a name is used); array elements are
+  not checked. Over a map the names are parts of the value, also in and after `m${…}`, where `_` is the (key, value) pair.
+- `f (a,b) = …` with a space, `f(a) = …` with one name, a further parameter, or `memo`/`once`/`lazy` in front is still a function.
 
 ### Compound assignment
 `x op= e` for every binary op (`+= -= *= **= /= %= ^^= &= |=`), meaning `x = x op e`, except that on maps/sets/queues every `op=` mutates in place, so aliases see the change. `m+=n` merges map `n` into `m`.
@@ -559,9 +582,10 @@ n = int:read; println: 1..(n+1)/*                       # factorial
 ```
 program   = { stmt TERM } ;
 TERM      = NEWLINE | ";" ;
-stmt      = "??" stmt | fndef | assign | strpat | while | expr ;
+stmt      = "??" stmt | fndef | columns | assign | strpat | while | expr ;
 strpat    = STRING "=" expr ;      (* every hole `{name [conversion]}` *)
 fndef     = IDENT param { param } "=" ( "{" block "}" | expr ) ;
+columns   = IDENT "(" pname "," pname { "," pname } ")" "=" expr ;   (* no space between IDENT and "(" *)
 basecase  = IDENT pattern { pattern } "=" ( "{" block "}" | expr ) ;   (* some pattern holds a literal or [..] *)
 param     = IDENT | "(" pname { "," pname } ")" ;   (* pname = IDENT | "_" *)
 while     = expr "~{" block "}" ;
