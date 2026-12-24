@@ -1,0 +1,3 @@
+e(u,v,w) = [(0,1,4)]
+g u = e[v>u]{w}
+println: g:1

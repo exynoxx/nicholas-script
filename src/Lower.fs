@@ -50,7 +50,7 @@ let rec iterInto (toSet: bool) (stages: Iter list) (srcTy: Ty) (limit: E option)
         if toSet then TSet TUnk
         elif drain then TArr TUnk
         elif not fused then srcTy
-        elif srcTy = TStr && stages |> List.forall (fun st -> st.kind = IFilter) then TStr
+        elif srcTy = TStr && stages |> List.forall (fun st -> match st.kind with IFilter | IBucket _ -> true | _ -> false) then TStr
         else TArr TUnk
     let snapshot =
         match srcTy with
@@ -113,11 +113,13 @@ let rec iterInto (toSet: bool) (stages: Iter list) (srcTy: Ty) (limit: E option)
         | TQ _ -> call "Q" [ mk (Arr []) ]
         | TPQ _ -> call "PQ" [ mk (Arr []) ]
         | _ -> mk (Arr [])
-    let add (x: E) =
+    let addTo r (x: E) =
         match resTy with
         | TMap _ -> SetIdx(v r, v key, x)
         | TSet _ | TQ _ | TPQ _ -> Do(bin "+" (v r) x)
         | _ -> Do(call "push" [ v r; x ])
+    let add = addTo r
+    let results = match term.kind with IBucket n -> List.init n (fun _ -> Desugar.fresh "b") | _ -> [ r ]
     let terminal =
         match term.kind with
         | IMap when count -> [ Do(bodyE term); Assign(r, bin "+" (v r) (i64 1L)) ]
@@ -125,6 +127,10 @@ let rec iterInto (toSet: bool) (stages: Iter list) (srcTy: Ty) (limit: E option)
         | IMap -> [ Do(call "%add" [ bodyE term; (match add (v "%x") with Do e -> e | s -> seq [ s ] skip) ]) ]
         | IFilter when count -> [ when' (bodyE term) [ Assign(r, bin "+" (v r) (i64 1L)) ] ]
         | IFilter -> [ when' (bodyE term) [ add (v term.el) ] ]
+        | IBucket _ ->
+            let which = Desugar.fresh "which"
+            let pick = List.foldBack (fun (j, b) rest -> mk (If(bin "=" (v which) (i64 (int64 j + 1L)), seq [ addTo b (v term.el) ] skip, rest))) (List.indexed results) skip
+            [ Assign(which, bodyE term); Do pick ]
         | IFold | IScan ->
             let push = if term.kind = IScan then [ Do(call "push" [ v r; call "%own" [ v term.acc ] ]) ] else []
             // both branches give the accumulator, so a still-unknown `$` (a recursive call's result) keeps the
@@ -152,7 +158,7 @@ let rec iterInto (toSet: bool) (stages: Iter list) (srcTy: Ty) (limit: E option)
         @ (if folding then [ Assign(first, mk (Bool true)) ] else [])
         // fed by a sink block, `$` must outlive it: declare it here (its type comes from the block)
         @ (if folding && sink.IsSome then [ Assign(term.acc, call "zero" []) ] else [])
-        @ (if count then [ Assign(r, skip) ] elif term.kind <> IFold && term.kind <> IEach then [ Assign(r, empty ()) ] else [])
+        @ (if count then [ Assign(r, skip) ] elif term.kind <> IFold && term.kind <> IEach then results |> List.map (fun r -> Assign(r, empty ())) else [])
     // `.take:k` on a map/filter chain: stop once k results are in (a negative k keeps the last -k, so it runs to the end)
     let lim = Desugar.fresh "lim"
     let pre = match limit with Some l -> Assign(lim, l) :: pre | None -> pre
@@ -180,10 +186,12 @@ let rec iterInto (toSet: bool) (stages: Iter list) (srcTy: Ty) (limit: E option)
             [ when' (v first) [ Assign(term.acc, call "foldid" [ mk (Str op); v term.acc ]) ] ]
         | _ -> [ when' (v first) [ Do(call "panic" [ mk (Str "fold of empty collection") ]) ] ]
     let limited e = match limit with Some _ -> call "take" [ e; v lim ] | None -> e
+    let result r = if resTy = TStr then call "join" [ v r; mk (Str "") ] else v r
     match term.kind with
     | IMap | IFilter when count -> seq (pre @ init @ loop) (v r)
     | IMap -> seq (pre @ init @ loop) (limited (v r))
-    | IFilter -> seq (pre @ init @ loop) (limited (if resTy = TStr then call "join" [ v r; mk (Str "") ] else v r))
+    | IFilter -> seq (pre @ init @ loop) (limited (result r))
+    | IBucket _ -> seq (pre @ init @ loop) (mk (Arr(List.map result results)))
     | IFold -> seq (pre @ init @ loop @ emptyFold) (v term.acc)
     | IScan -> seq (pre @ init @ loop @ emptyFold) (v r)
     | IEach -> seq (pre @ init @ loop) skip

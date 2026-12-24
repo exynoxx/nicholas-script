@@ -1,0 +1,3 @@
+1:10: error: f(a,b) = … names columns of a collection; a function needs a space: f (a,b) = …
+1 | f(a,b) = { a+b }
+  |          ^

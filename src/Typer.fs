@@ -6,7 +6,10 @@ open System.Collections.Generic
 open Ast
 open Core
 
-type Frame = { parent: Frame option; vars: Dictionary<string, string>; inst: Inst option }
+/// `columns`: the names declared as columns in it (`e(u,v) = …`); like a variable, one is no unknown (see `undefined`).
+/// `unknowns`: the letters without a value when the block was first typed, shared by all its instances: a variable
+/// assigned between two calls must not turn a query into something else.
+type Frame = { parent: Frame option; vars: Dictionary<string, string>; columns: HashSet<string>; unknowns: HashSet<string>; inst: Inst option }
 
 and Inst =
     { name: string
@@ -29,6 +32,7 @@ type Program =
 let private varTy = Dictionary<string, Ty>()
 let private globals = ResizeArray<string>()
 let private fnDefs = Dictionary<int, S list * Frame>()
+let private fnUnknowns = Dictionary<int, HashSet<string>>() // block id -> Frame.unknowns
 let private spreads = Dictionary<int, int>() // block id -> its tuple-taking copy (spreadBlock)
 let private insts = Dictionary<string, Inst>()
 let private instList = ResizeArray<Inst>()
@@ -39,7 +43,7 @@ let private incomplete = ResizeArray<Inst>()
 exception private VoidRetry of string
 /// One flag per map being typed: its body turned out void, so the map is an `each` with no value.
 let private voidMaps = Stack<bool ref>()
-let private global0 = { parent = None; vars = Dictionary(); inst = None }
+let private global0 = { parent = None; vars = Dictionary(); columns = HashSet(); unknowns = HashSet(); inst = None }
 let mutable private cur = global0
 let mutable private line = 0
 /// Editor hovers (`ns types`): (line, col, type) of each variable use, and (line, 0, type) of each assignment
@@ -132,6 +136,7 @@ let private lookup (name: string) =
     let rec find (f: Frame) path =
         match f.vars.TryGetValue name with
         | true, u -> Some(u, f, path)
+        | _ when f.unknowns.Contains name -> None
         | _ -> f.parent |> Option.bind (fun p -> find p (f :: path))
     match find cur [] with
     | Some(u, owner, path) ->
@@ -142,8 +147,13 @@ let private lookup (name: string) =
         Some u
     | None -> None
 
-/// Has `name` no variable here (so a letter may be an unknown, see Unknowns.fs)?
-let private undefined name = (lookup name).IsNone
+/// Has `name` no variable here, nor a column declared (so a letter may be an unknown, see Unknowns.fs)? A column used
+/// outside the blocks over its variable stays an error, not a query.
+let private undefined name =
+    let rec isColumn (f: Frame) = f.columns.Contains name || not (f.unknowns.Contains name) && Option.exists isColumn f.parent
+    let free = (lookup name).IsNone && not (isColumn cur)
+    if free && cur.inst.IsSome then cur.unknowns.Add name |> ignore // at top level a later `k = 0` counts
+    free
 
 /// `f:args` with f a `lazy` function: Some(block id, f, args).
 let private lazyCall (e: E) =
@@ -398,6 +408,11 @@ and private typeAt (e: E) : E =
             | None when name = "true" || name = "false" -> err ($"undefined variable '{name}': booleans are T and F")
             | None ->
                 let rec names (f: Frame) = Seq.append f.vars.Keys (match f.parent with Some p -> names p | None -> Seq.empty)
+                match Desugar.columnDecls.TryGetValue name with
+                | true, (e, cols) ->
+                    let cols = String.concat "," cols
+                    err $"undefined variable '{name}': as a column of {e}({cols}) it is only known in a block written directly over '{e}' (to define a function, put a space before the parameters: {e} ({cols}) = …)"
+                | _ -> ()
                 err ($"undefined variable '{name}'" + didYouMean name (names cur))
         | Arr [] ->
             let h = newHole ()
@@ -408,6 +423,10 @@ and private typeAt (e: E) : E =
             let el = xs.Head.t
             typed (Arr(xs |> List.map (fun x -> own (conv x el)))) (TArr el)
         | Call("%void", []) -> typed (Int 0L) TVoid
+        | Call("%query", [ x ]) -> typeE x // a test that is no part of the one around it (`ok |= x@i > 3`)
+        | Call("%columns", names) -> // `e(u,v) = …` follows
+            for n in names do (match n.k with Str c -> cur.columns.Add c |> ignore | _ -> ())
+            typed (Int 0L) TVoid
         | Call("%add", [ x; put ]) ->
             // a map's result element: dropped, with the map made void, when the body gives no value
             let x = typeE x
@@ -602,6 +621,13 @@ and private typeAt (e: E) : E =
         // --debug of a block variable: typing the bare `f` would call it
         | Call("debug", [ _; { k = Var n } ]) when (match lookup n with Some u -> (match resolve varTy.[u] with TFn _ -> true | _ -> false) | None -> false) ->
             typed (Int 0L) TInt
+        | Call("%column", x :: k :: { k = Int n } :: sorted) -> // part k of an element of `e(u,v,w) = …`, which names n columns
+            let isMap = sorted |> List.exists (fun e -> match resolve (typeE e).t with TMap _ -> true | _ -> false)
+            let x = if isMap then typeIndex (typeE x) (typed (Int 1L) TInt) else typeE x // a map sorts as (key, value) pairs
+            match resolve x.t with
+            | TTup ts when ts.Length <> int n -> err $"{n} columns are named but the elements are tuples of {ts.Length} values"
+            | TInt | TFloat | TBool as t -> err $"{n} columns are named but the elements are {showT t}"
+            | _ -> typeIndex x (typeE k)
         | Call("len", [ { k = Iter it } ]) when (it.kind = IFilter || it.kind = IMap) && (lookup "len").IsNone -> typeIter it None true None
         | Call("set", [ { k = Iter it } ]) when (it.kind = IFilter || it.kind = IMap) && (lookup "set").IsNone -> typeIterInto true it None false None
         | Call(name, args) ->
@@ -1105,7 +1131,8 @@ and private userCall0 id (args: E list) : E =
                   owned = HashSet()
                   calls = HashSet()
                   borrowed = HashSet() }
-            let fr = { parent = Some defFr; vars = Dictionary(); inst = Some inst }
+            if not (fnUnknowns.ContainsKey id) then fnUnknowns.[id] <- HashSet()
+            let fr = { parent = Some defFr; vars = Dictionary(); columns = HashSet(); unknowns = fnUnknowns.[id]; inst = Some inst }
             inst.parms <- tys |> List.mapi (fun i t -> declare fr ($"_{i + 1}") t, t)
             insts.[key] <- inst
             instList.Add inst
@@ -1239,7 +1266,7 @@ let private propagateCaptures () =
                         changed <- true
 
 let check (prog: S list) : Program =
-    hovers.Clear(); varTy.Clear(); globals.Clear(); fnDefs.Clear(); spreads.Clear(); insts.Clear(); instList.Clear(); global0.vars.Clear(); freshTemps.Clear()
+    hovers.Clear(); varTy.Clear(); globals.Clear(); fnDefs.Clear(); fnUnknowns.Clear(); spreads.Clear(); insts.Clear(); instList.Clear(); global0.vars.Clear(); global0.columns.Clear(); freshTemps.Clear()
     incomplete.Clear(); voidMaps.Clear(); memos.Clear(); onces.Clear(); memoCaches.Clear(); localCaches.Clear(); emptyEls.Clear(); fixers.Clear(); lazyFns.Clear(); lazySinks.Clear()
     cur <- global0
     let main = typeStmts prog

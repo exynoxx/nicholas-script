@@ -1,0 +1,2 @@
+e(max,v) = [(1,2)]
+println: e{max:v,3}

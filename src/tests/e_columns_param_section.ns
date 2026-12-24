@@ -1,0 +1,3 @@
+e(u,v) = [(0,1)]
+g u = e{u}
+println: g:1

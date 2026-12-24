@@ -93,7 +93,7 @@ int:"42"      float:x     str:3.5     bool:n
 | 11 assign | `x = e`, `a,b = b,a`; `x := e` inside an expression | right |
 
 `=` in expression position is equality; at statement start with an lvalue on the left it is assignment. A statement `a = b` whose left side isn't an lvalue (`3 = x`, `(x) = 3`, `T = 5`) is an error unless it is a block's last statement (its value).
-A filter's last statement is its predicate, so there `=` compares too: `(0..3)[a@_ = b@_]` keeps the indices where
+A filter's last statement is its predicate, so there `=` compares too, with the precedence of a comparison (`[g@_ = 1 & c]` is `[(g@_ = 1) & c]`): `(0..3)[a@_ = b@_]` keeps the indices where
 `a` and `b` agree (earlier statements still assign: `xs[t = _*2; t > 4]`).
 
 `lvalue := e` assigns anywhere an expression goes, and its value is the new value: `c ? d@k := v`,
@@ -150,6 +150,7 @@ x@..2  x@1..     # open slices: first 2 / from 1 to the end; x@-2.. is the last 
 |----------|-----------------|--------------|---------|
 | map      | `x{body}`       | `x{_^^2}`    | new array of body results |
 | filter   | `x[body]`       | `x[_>2]`     | keep items where body is truthy |
+| buckets  | `x[t1, t2]`     | `x[<2, _]`   | one collection per test: each item goes to the first it passes (see Block shortcuts) |
 | fold     | `x/{body}`      | `x/{$+_}`    | `$` = accumulator, seeded with first element; no seed syntax; folding an empty collection is a runtime error, except `$+_ $*_ $&_ $\|_ $^_` (and `/+ /* /& /\| /^`), which give the identity: `0`/`0.0`/`""`/`[]`, `1`, `T` (int `-1`), `F`/`0`; over sets `/+ /\|` give `%[]` |
 | op-fold  | `x/op`          | `x/+`        | sum, `x/*` product, `x/>` max, `x/<` min, `x/&` all, `x/\|` any |
 | scan     | `x\{body}` `x\op` | `x\+`      | running fold, returns array |
@@ -179,6 +180,17 @@ Disambiguation: `[` after an expression (spaces allowed: `xs [>0]`) is a filter;
   the doubled elements over 4 (a value arrow with no last line gives zero), `ss[{ _.trim }]` drops blank lines. It fuses
   like `x{…}[…]`. `x[_{…}]` is still a filter whose condition maps the inner array.
   Blocks are not values in collections or conditions: `[{_}]` and `f ? a : b` with a block `f` are compile errors.
+- **Buckets** `x[t1, t2, …]`: several tests in a filter's last statement split x in one pass: each element goes to the first
+  test it passes, and one that passes none is dropped. A last `_` takes every element left (0 and `""` too).
+  `lo,eq,hi = xs[<p, =p, >p]`, `xs[even, _]`, `xs[!ws, _]`. The tests run in order, only until the first pass. Each is
+  what a filter could hold alone (a section `<p` `%3=0`, a function name, `!f`, a condition with `_`, `@`, `i`; `=`
+  compares), or, as in an arrow, `in s` or a bare literal (`xs[1, 2, _]`). Statements may come first: `xs[t = _*2; t<4, t>6]`.
+  The result is an array with one item per test, each of the kind `x[t]` gives (array, string, map, set; a Q/PQ drains
+  into arrays), so `xs[<3, >5]{#_}` counts them and `xs[<3, >5]@1` picks one. Destructuring it directly into another
+  number of names is a compile error. A chain source fuses and runs once: `xs{f}[<p, >p]`.
+  A call takes the commas after its `:`: `xs[f:_,2]` is one test, so write `xs[(f:_,2), >p]`. Commas in an arrow test
+  (`xs[1, 2 => T; F]`) and in an earlier statement `a,b = _; …` keep their meaning, and an arrow or `ret` before the tests is an error. A line break
+  after a comma needs a more indented next line than the statement's.
 - Nested blocks: the innermost block owns `_`, `@`, `$`.
 - **Previous iteration** `x'`: the value of variable `x` one iteration ago in the innermost enclosing loop (a
   map/filter/fold/scan/each block, or a `~{` while loop); `x''` two ago, and so on. Works for `_`, `@`, `_1`… and
@@ -224,7 +236,8 @@ x@i > 9 ? "some" : "none"                # as a condition: is there any?
   `i = 0 | x@(i-1) < x@i` never gives 0.
 - `!` negates the test: `!(x@i > 9)` gives where x is not over 9. "None is over 9" is `#(x@i > 9) = 0`.
 - **A letter with a value is a variable**, including one left by an earlier block (`xs{k = _; …}`), and a letter alone in a test
-  (`k > 3`) indexes nothing: an error. In a map, filter, fold… block `i` is the block's index (above): use another letter there, `g{_@k > 2}`.
+  (`k > 3`) indexes nothing: an error. A function decides at its first call whether a letter has a value; a later `k = 0` outside doesn't change it.
+  A column's name (Columns, below) is no unknown either, from its declaration to the end of the function it is in. In a map, filter, fold… block `i` is the block's index (above): use another letter there, `g{_@k > 2}`.
 - A test in a block is its own query: `#x[_ = x@k]` counts all of x, as every `_` is somewhere in x. With k ranging outside the
   block, `x@k > 0 & #x[_ = x@k] > 1` gives the positions of duplicates.
 - Not queries: an assignment (`x@i = y@i` at the start of a statement, `:=`, `+=`), a value without a test (`x@i * y@i`),
@@ -331,6 +344,30 @@ Lexing/typing rules for collections:
   "{k}:{vs/","}" = "x:b1,b2"          # k = "x", vs = ["b1","b2"]
   lines{"{a} -> {b}" = _; g@a ++= b}
   ```
+
+### Columns
+`e(u,v,w) = xs`, with **no space** before the `(`, assigns xs to e and names the parts of its elements in every block
+written directly over `e`: map, filter, filter-map, fold, scan, `${}` and `%{}`.
+```
+e(u,v,w) = [(0,1,4),(0,2,1),(2,1,2)]
+e[u=0]{w}/+                # 5: same as e[_1=0]{_3}/+
+e[v=1]${w}{"{u}->{v}"}     # ["2->1","0->1"]
+```
+- A name stands for `_1`, `_2`, …: it is replaced at compile time and costs nothing. `_` in the list skips a part (`e(_,v) = …`),
+  and `u'` is the previous element's u.
+- A filter `e[…]`, `e ?[…]`, a sort `e${…}` and a slice `e@a..b` keep the elements, so the next block sees the names too. A map
+  ends them, as does any function (`e.rev{u}`, `e.sortby:{u}`), a `?[ ]` arm, and another variable (`f = e`): name them again, `f(u,v,w) = e`.
+- The names belong to the variable e, from the declaration to the end of the enclosing block, in the order of the source
+  text: they stay after `e = …` and `e ++= …`, and a new `e(a,b,c) = …` replaces them. A parameter can be named the
+  same way: `f e = { e(u,v) = e; e{u} }`.
+- Inside the block a column hides a variable or function of the same name (`.max` still reaches the function), but using a name that is both a
+  column and a parameter in scope is a compile error (`g u = e[v>u]`: rename one). A column can't be assigned
+  (`e{u = 1}` is an error; `e{(u = 1)}` compares). In a nested block the outer element's names stay visible (unlike
+  `_1`), unless the inner block's own columns have the same names: `e{p = v; e[u=p]{w}}`.
+- The number of names must match the size of the tuples (a compile error where a name is used); array elements are
+  not checked. Over a PQ of tuples the names are parts of `_`, the value without the priority (that is `@`): `q(r,c) = PQ[(0,(1,2))]`.
+  Over a map the names are parts of the value, also in and after `m${…}`, where `_` is the (key, value) pair.
+- `f (a,b) = …` with a space, `f(a) = …` with one name, a further parameter, or `memo`/`once`/`lazy` in front is still a function.
 
 ### Compound assignment
 `x op= e` for every binary op (`+= -= *= **= /= %= ^^= &= |=`), meaning `x = x op e`, except that on maps/sets/queues every `op=` mutates in place, so aliases see the change. `m+=n` merges map `n` into `m`.
@@ -501,7 +538,7 @@ none is void when nothing follows (`[1,2,3]{ 2 => c += 1 }`).
 big = ?[ >9 ]                               # a filter function: big:xs
 ```
 Arms are separated by newline or `;` and tried in order; the first match wins. `_` is the element; an arm that
-mentions `_` is a condition used as is (`_%2=0 => …`), an arm starting with a comparison tests the element, any other arm
+mentions `_` is a condition used as is (`_%2=0 => …`), an arm starting with a comparison or `in` tests the element, any other arm
 value is compared with it. An arm without `=>` keeps its elements, `=> F` drops them, and `_ =>` decides the rest
 (default `F`). Every arm must give a value, which is tested for truthiness on its own (`?[>4 => "a"; _ => 0]` keeps the
 elements over 4); a statement arm, or an arm block that doesn't end in a value, is an error. `f = ?[ arms ]` is
@@ -578,9 +615,10 @@ n = int:read; println: 1..(n+1)/*                       # factorial
 ```
 program   = { stmt TERM } ;
 TERM      = NEWLINE | ";" ;
-stmt      = "??" stmt | fndef | assign | strpat | while | expr ;
+stmt      = "??" stmt | fndef | columns | assign | strpat | while | expr ;
 strpat    = STRING "=" expr ;      (* every hole `{name [conversion]}` *)
 fndef     = IDENT param { param } "=" ( "{" block "}" | expr ) ;
+columns   = IDENT "(" pname "," pname { "," pname } ")" "=" expr ;   (* no space between IDENT and "(" *)
 basecase  = IDENT pattern { pattern } "=" ( "{" block "}" | expr ) ;   (* some pattern holds a literal or [..] *)
 param     = IDENT | "(" pname { "," pname } ")" ;   (* pname = IDENT | "_" *)
 while     = expr "~{" block "}" ;

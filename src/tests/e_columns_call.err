@@ -1,0 +1,3 @@
+2:10: error: 'f' is not a function: f(a,b) = … names columns, a function needs a space: f (a,b) = …
+2 | println: f:(1,2)
+  |          ^

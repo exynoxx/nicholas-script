@@ -40,11 +40,13 @@ let private wrapIndex x i = EIndex(x, EBin("%", i, EUn("#", x)))
 /// section `{=e}` is a comparison, so it is wrapped in a group, which that write-back does not match.
 let private compared e = match e with EBin("=", EVar "_", _) -> EGroup [ SExpr e ] | e -> e
 
-/// A filter's last statement is its predicate, so `xs[a@_ = b@_]` compares; earlier statements still assign.
-let private predicate (body: Stmt list) =
-    match List.rev body with
-    | SAssign([ lv ], [ e ]) :: rest -> List.rev (SExpr(EBin("=", lv, e)) :: rest)
-    | _ -> body
+/// Does statement s leave its block early: an arrow, `ret`, `cond ? ret: v`?
+let rec private leaves (s: Stmt) =
+    match s with
+    | SExpr(EVar "ret") -> true
+    | SExpr(ECall(f, _)) -> f = callMark + "ret"
+    | SExpr(ETern(_, EGroup(s :: _), ECall("%void", []))) -> leaves s
+    | _ -> false
 
 let private opensBracket (s: string) = s.EndsWith "(" || s.EndsWith "[" || s.EndsWith "{"
 
@@ -61,6 +63,9 @@ let private isStrPattern (parts: Part list) =
     parts |> List.exists (function Code _ -> true | _ -> false)
     && parts |> List.forall (function Code(src, _, _) -> (hole src).IsSome | Lit _ -> true)
 
+/// The columns in scope: the variables declared with some (`e(u,v) = …`), and the names that are columns in the current block.
+type private Columns = { declared: Map<string, string list>; here: Set<string> }
+
 type private Pat =
     | PName of string
     | PLit of Expr
@@ -68,7 +73,7 @@ type private Pat =
     | PGroup of bool * Pat list // is an array, items
     | PGuard of string * string * int * int // `n<2`, `p in seen`: name, operator, operand's first token and end
 
-type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<string>, params: HashSet<string>, stdAliases: Dictionary<string, string>, nextId: int ref, imports: Imports) =
+type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<string>, params: HashSet<string>, stdAliases: Dictionary<string, string>, nextId: int ref, columns: Columns ref, imports: Imports) =
     let mutable pos = 0
     /// base-case clauses (`f 0 [a, b] = a`) waiting for f's general definition: arity, guard statements, memo on one of them
     let clauses = Dictionary<string, int * Stmt list * bool>()
@@ -97,9 +102,41 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         | _ -> describeTok t + (if startsExpr t then " (missing an operator or ','?)" else "")
     let expect s = if not (accept s) then err ($"expected '{s}' but found {found ()}")
     // a builtin name assigned a value (`max = 3`) or used as a parameter is a variable in the rest of its block
-    let isFunc name = fnames.Contains name || (builtins.Contains name && not (shadowed.Contains name))
+    let isColumn name = columns.Value.here.Contains name
+    let isFunc name = not (isColumn name) && (fnames.Contains name || (builtins.Contains name && not (shadowed.Contains name)))
+    let isParam name = params.Contains name && not (isColumn name)
     /// a parameter may be bound to a block: sections `x[c]` / `x[!c]` mark it, and the typer calls it only if it is one
-    let isSection name = isFunc name || params.Contains name
+    let isSection name = isFunc name || isParam name
+    /// The columns of a block's source, the variable declared with them, and whether `${}` sorted it since: a filter, sort
+    /// or slice keeps the elements.
+    let rec columnsOf src =
+        match src with
+        | EVar n when not (isColumn n) -> columns.Value.declared.TryFind n |> Option.map (fun cols -> cols, n, false)
+        | EColumns(x, _, _) | EIter(IFilter, x, _) | EMatch(_, x, _) | EIndex(x, ERange _) -> columnsOf x
+        | ESort(x, _) -> columnsOf x |> Option.map (fun (cols, n, _) -> cols, n, true)
+        | _ -> None
+    /// Parses a block over src with its columns in scope.
+    let over src sort (parse: unit -> Stmt list) =
+        match columnsOf src with
+        | None -> src, parse ()
+        | Some(cols, n, sorted) ->
+            let saved = columns.Value
+            columns.Value <- { saved with here = saved.here + (set cols).Remove "_" }
+            let body = parse ()
+            columns.Value <- saved
+            EColumns(src, cols, (if sort || sorted then Some n else None)), body
+    /// Parses with names as a function's parameters: they hide builtins and columns.
+    let withParams (names: string list) parse =
+        let saved, savedParams, savedColumns = HashSet shadowed, HashSet params, columns.Value
+        for n in names do
+            if builtins.Contains n then shadowed.Add n |> ignore
+            if n <> "_" then params.Add n |> ignore
+        columns.Value <- { declared = savedColumns.declared |> Map.filter (fun n _ -> not (List.contains n names)); here = savedColumns.here - set names }
+        let r = parse ()
+        shadowed.Clear(); shadowed.UnionWith saved
+        params.Clear(); params.UnionWith savedParams
+        columns.Value <- savedColumns
+        r
     let markCall (mark: string) f args =
         match stdAliases.TryGetValue f with
         | true, b -> ECall(b, args)
@@ -165,7 +202,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                     if imports.seen.Add path then
                         imported.Value.Add(System.IO.Path.GetRelativePath(System.IO.Directory.GetCurrentDirectory(), path))
                         let toks = Lexer.lex (System.IO.File.ReadAllText path) (imported.Value.Count * fileLines + 1) 1
-                        let sub = Parser(Array.ofList toks, fnames, shadowed, params, stdAliases, nextId, { imports with dir = System.IO.Path.GetDirectoryName path })
+                        let sub = Parser(Array.ofList toks, fnames, shadowed, params, stdAliases, nextId, columns, { imports with dir = System.IO.Path.GetDirectoryName path })
                         out.AddRange(sub.Program())
                 | t -> err ($"import expects a file name string, found {describeTok t}")
             else
@@ -177,6 +214,15 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                         let c, v = p.Arrow()
                         lastArrow <- Some(out.Count, c, v)
                         SExpr(mark at (ETern(c, EGroup [ SExpr(ECall(callMark + "ret", [ v ])); SExpr(ECall("%void", [])) ], ECall("%void", []))))
+                    // a filter's last statement is its predicate, so `xs[a@_ = b@_ & c]` compares (earlier statements still
+                    // assign), or with commas its buckets
+                    elif closer = SYM "]" && p.LastBefore closer
+                         && (match p.AssignAhead() with Some "=" -> true | None | Some ":=" -> p.Ahead(SYM ",") | _ -> false) then
+                        match p.Conditions() with
+                        | [ e ] -> SExpr e // no comma, or one inside a call: `xs[f:_,1]`
+                        | _ when Seq.exists leaves out -> errAt at "no arrow or ret before a filter's buckets: write the condition as a test, e.g. xs[_<0, >9, _]"
+                        | tests when tests |> List.take (tests.Length - 1) |> List.contains (EVar "_") -> errAt at "the bucket `_` takes every element left, so it must be the last one"
+                        | tests -> SExpr(ECall("%buckets", List.map p.SectionTest tests))
                     else p.Stmt()
                 out.Add s
                 // `_ = e` in a map body writes the element
@@ -189,10 +235,11 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                 elif peek () <> closer then
                     match start with
                     | ID kw when foreign.ContainsKey kw -> err ($"unexpected {describeTok (peek ())} after '{kw}'; {foreign.[kw]}")
-                    | _ when isSym ":" && (match tokens.[pos - 1].tok with ID f -> shadowed.Contains f | _ -> false) ->
+                    | _ when isSym ":" && (match tokens.[pos - 1].tok with ID f -> shadowed.Contains f || isColumn f | _ -> false) ->
                         let (ID f) = tokens.[pos - 1].tok in errAt (pos - 1) $"'{f}' is a variable here, not a function"
                     | _ when isSym ":" && (match tokens.[pos - 1].tok with ID _ -> true | _ -> false) ->
                         let (ID f) = tokens.[pos - 1].tok
+                        if columns.Value.declared.ContainsKey f then errAt (pos - 1) $"'{f}' is not a function: {f}(a,b) = … names columns, a function needs a space: {f} (a,b) = …"
                         let hint = didYouMean f (Seq.append fnames builtins)
                         errAt (pos - 1) (if hint <> "" then $"'{f}' is not a function{hint}" else $"'{f}' is not a function: define it with a block, e.g. f = {{_+1}}")
                     | _ -> err ($"expected end of statement, found {found ()}")
@@ -203,23 +250,33 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         | _ -> ()
         List.ofSeq out
 
+    /// `test {, test}`: an arrow's, a `?[ ]` arm's or a filter's buckets. A leading comparison or `in` tests `_`;
+    /// `bare` makes a test of any other expression (given its first token).
+    member p.Tests(bare: int -> Expr -> Expr) : Expr list =
+        let test () =
+            match peek () with
+            | SYM("=" | "!=" | "<" | ">" | "<=" | ">=" as op) -> (advance (); EBin(op, EVar "_", p.Shift()))
+            | ID "in" -> (advance (); EHas(p.Shift(), EVar "_"))
+            | _ -> (let start = pos in bare start (p.Expr()))
+        let tests = ResizeArray [ test () ]
+        while accept "," do tests.Add(test ())
+        List.ofSeq tests
+
+    /// The tests of an arrow or of buckets: a bare literal compares `_` with it, anything else is a condition.
+    member p.Conditions() =
+        p.Tests(fun _ e ->
+            match e with
+            | EInt _ | EFloat _ | EStr _ | EUn("-", (EInt _ | EFloat _)) -> EBin("=", EVar "_", e)
+            | e -> e)
+
     /// `test => value` in a block or group: if test holds, the block's value is value and the rest is skipped
     /// (`test ? ret: value`; what follows is the else). A leading comparison or `in` tests `_` (`>9 => …`), a bare
     /// literal compares `_` with it (`0 => …`), `a, b => v` takes either, and `=` on the left compares. The value is
     /// a statement (`c => n += 1`, value-less) or `{ stmts }`, whose last expression is the value.
     member p.Arrow() : Expr * Expr =
-        let test () =
-            match peek () with
-            | SYM("=" | "!=" | "<" | ">" | "<=" | ">=" as op) -> (advance (); EBin(op, EVar "_", p.Shift()))
-            | ID "in" -> (advance (); EHas(p.Shift(), EVar "_"))
-            | _ ->
-                match p.Expr() with
-                | EInt _ | EFloat _ | EStr _ | EUn("-", (EInt _ | EFloat _)) as lit -> EBin("=", EVar "_", lit)
-                | e -> e
-        let tests = ResizeArray [ test () ]
-        while accept "," do tests.Add(test ())
+        let tests = p.Conditions()
         expect "=>"
-        let c = List.reduce (fun a b -> EBin("|", a, b)) (List.ofSeq tests)
+        let c = List.reduce (fun a b -> EBin("|", a, b)) tests
         let value =
             if isSym "{" then
                 advance ()
@@ -235,10 +292,11 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
 
     member p.Block(closer: string) =
         if closer = "}" then p.DeclareFunctions pos
-        let saved = HashSet shadowed
+        let saved, savedColumns = HashSet shadowed, columns.Value
         let body = p.Stmts(SYM closer)
         expect closer
         shadowed.Clear(); shadowed.UnionWith saved
+        columns.Value <- savedColumns
         body
 
     /// Function section: a body that is just a function name calls it on `_`, so `x{int}` is `x{int:_}`; `x[!ws]` is `x[!ws:_]`;
@@ -303,13 +361,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
             fnames.Add f |> ignore
             nextId.Value <- nextId.Value + 1
             let id = nextId.Value
-            let saved, savedParams = HashSet shadowed, HashSet params
-            for n in List.concat ps do
-                if builtins.Contains n then shadowed.Add n |> ignore
-                if n <> "_" then params.Add n |> ignore
-            let body = if accept "{" then p.Block "}" else [ SLine(line ()); SExpr(p.Expr()) ]
-            shadowed.Clear(); shadowed.UnionWith saved
-            params.Clear(); params.UnionWith savedParams
+            let body = withParams (List.concat ps) (fun () -> if accept "{" then p.Block "}" else [ SLine(line ()); SExpr(p.Expr()) ])
             // `memo` on a base case memoizes the whole function
             let wrap = match clauses.TryGetValue f with | true, (_, _, true) when not lazy' -> (fun fn -> ECall("memo", [ fn ])) | _ -> wrap
             let body =
@@ -321,6 +373,17 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                 | _ -> body
             let fn = EBlock(id, ps, body)
             SAssign([ EVar f ], [ wrap fn ])
+        | None ->
+        match p.ColumnsAhead() with
+        | Some(x, cols, eq) ->
+            let named = cols |> List.filter ((<>) "_")
+            if List.distinct named <> named then err $"a column name appears twice in '{x}'"
+            pos <- eq + 1
+            if isSym "{" then err $"{x}(a,b) = … names columns of a collection; a function needs a space: {x} (a,b) = …"
+            let rhs = p.Expr()
+            if builtins.Contains x && not (fnames.Contains x) then shadowed.Add x |> ignore
+            columns.Value <- { columns.Value with declared = columns.Value.declared.Add(x, cols) }
+            SColumns(x, cols, rhs)
         | None ->
         match p.AssignAhead() with
         | Some "=" ->
@@ -365,7 +428,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
             | SYM(")" | "]" | "}") -> d <- d + 1
             | SYM s when opensBracket s -> d <- d - 1
             | SYM "?" when d = 0 -> if colons > 0 then colons <- colons - 1 else pending <- pending + 1
-            | SYM ":" when d = 0 && not (k > 0 && (match tokens.[k - 1].tok with ID g -> isFunc g || params.Contains g | _ -> false)) ->
+            | SYM ":" when d = 0 && not (k > 0 && (match tokens.[k - 1].tok with ID g -> isSection g | _ -> false)) ->
                 colons <- colons + 1
             | _ -> ()
             k <- k - 1
@@ -373,7 +436,21 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
 
     /// `name param {param} =` starts a function definition: Some(name, params, index of `=`).
     /// A param is a name or `(a, b, …)`, which unpacks a tuple or array argument (`_` skips an element).
-    member p.FnDefAhead() =
+    member p.FnDefAhead() = if p.ColumnsAhead().IsSome then None else p.HeadAhead()
+
+    /// `e(u,v,w) =`, with no space before the `(`, names the columns of e: Some(e, columns, index of `=`).
+    member p.ColumnsAhead() =
+        let t, paren = tokens.[pos], tokens.[min (pos + 1) (tokens.Length - 1)]
+        let modifier = pos > 0 && (match tokens.[pos - 1].tok with ID("memo" | "once" | "lazy") -> true | _ -> false)
+        match t.tok with
+        | ID x when not modifier && paren.tok = SYM "(" && paren.line = t.line && paren.col = t.col + x.Length ->
+            match p.HeadAhead() with
+            | Some(_, [ _ :: _ :: _ as cols ], eq) -> Some(x, cols, eq)
+            | _ -> None
+        | _ -> None
+
+    /// The tokens of a function definition's head, whatever the spacing.
+    member p.HeadAhead() =
         let name j = match tokens.[j].tok with ID n when assignable n -> Some n | _ -> None
         let rec group j acc =
             let name j = if tokens.[j].tok = ID "_" then Some "_" else name j // `_` skips an element
@@ -479,12 +556,9 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         pats |> List.iteri (fun i x -> walk (EVar $"_{i + 1}") x)
         let names = binds |> Seq.map fst |> List.ofSeq
         if List.distinct names <> names then errAt eq $"a name appears twice in a base case of '{f}'"
-        let saved, savedParams = HashSet shadowed, HashSet params
-        for n in names do
-            if builtins.Contains n then shadowed.Add n |> ignore
-            params.Add n |> ignore
-        // guards may use any of the clause's names (`f a b<a = …`): they run in a hidden function of them, after the shape tests
-        let guardTest =
+        let guardTest, body = withParams names (fun () ->
+         // guards may use any of the clause's names (`f a b<a = …`): they run in a hidden function of them, after the shape tests
+         let guardTest =
             guards |> Seq.map (fun (n, op, s, e) ->
                 let back = pos
                 pos <- s
@@ -493,9 +567,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                 pos <- back
                 if op = "in" then EHas(rhs, EVar n) else EBin(op, EVar n, rhs))
             |> Seq.toList
-        let body = if accept "{" then p.Block "}" else [ SLine(line ()); SExpr(p.Expr()) ]
-        shadowed.Clear(); shadowed.UnionWith saved
-        params.Clear(); params.UnionWith savedParams
+         guardTest, (if accept "{" then p.Block "}" else [ SLine(line ()); SExpr(p.Expr()) ]))
         let guardDef =
             match guardTest with
             | [] -> []
@@ -605,7 +677,11 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
 
     member p.ExprList() =
         let items = ResizeArray [ p.Expr() ]
-        while accept "," do items.Add(p.Expr())
+        while accept "," do
+            // the lexer put a section's `_` before this operator: `xs[f:_, >p]` means a second bucket, but f takes it
+            if peek () = ID "_" && tokens.[pos + 1].line = line () && tokens.[pos + 1].col = tokens.[pos].col then
+                errAt (pos + 1) $"a call takes everything after its ':' as arguments; before another test, write it in parentheses: (f: x), {describeTok(tokens.[pos + 1].tok).Trim '\''} …"
+            items.Add(p.Expr())
         List.ofSeq items
 
     member p.Expr() : Expr =
@@ -629,21 +705,16 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
     /// the element (an arm starting with a comparison tests it, one mentioning `_` is a condition); `=> v` gives the
     /// arm's verdict (truthiness); `_ => v` decides the rest (default F).
     member p.MatchFilter(subject: Expr) : Expr =
-        let test () =
-            match peek () with
-            | SYM("=" | "!=" | "<" | ">" | "<=" | ">=" as op) -> (advance (); EBin(op, EVar "_", p.Shift()))
-            | _ ->
-                // an arm that mentions `_` (outside a nested block) is a condition on the element: `_%2=0 => …`
-                let start = pos
-                let e = p.Expr()
-                let mutable depth, uses = 0, false
-                for t in tokens.[start .. pos - 1] do
-                    match t.tok with
-                    | SYM s when s.EndsWith "{" -> depth <- depth + 1
-                    | SYM "}" -> depth <- depth - 1
-                    | ID "_" when depth = 0 -> uses <- true
-                    | _ -> ()
-                if uses then e else EBin("=", EVar "_", e)
+        // an arm that mentions `_` (outside a nested block) is a condition on the element: `_%2=0 => …`
+        let bare start e =
+            let mutable depth, uses = 0, false
+            for t in tokens.[start .. pos - 1] do
+                match t.tok with
+                | SYM s when s.EndsWith "{" -> depth <- depth + 1
+                | SYM "}" -> depth <- depth - 1
+                | ID "_" when depth = 0 -> uses <- true
+                | _ -> ()
+            if uses then e else EBin("=", EVar "_", e)
         let skipTerms () = while peek () = TERM do advance ()
         // every arm's value is tested for truthiness on its own, so arms may give different types
         let truth r = ETern(r, EBool true, EBool false)
@@ -668,9 +739,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                 advance (); advance ()
                 deflt <- Some(result ())
             else
-                let tests = ResizeArray [ test () ]
-                while accept "," do tests.Add(test ())
-                arms.Add(List.ofSeq tests, (if accept "=>" then result () else EBool true))
+                arms.Add(p.Tests bare, (if accept "=>" then result () else EBool true))
             if peek () = TERM then skipTerms ()
             elif not (isSym "]") then err ($"expected '=>', a new arm or ']', found {found ()}")
         expect "]"
@@ -747,24 +816,50 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         elif accept "#" then mark j (EUn("#", p.Prefix()))
         else p.Postfix()
 
+    /// A bucket's test may be a section, like a whole filter (`xs[even, !ws, _]`).
+    member p.SectionTest(t: Expr) =
+        let l = line ()
+        match p.Section [ SLine l; SExpr t ] with
+        | [ SLine _; SExpr t ] -> t
+        | body -> EGroup body
+
+    /// `xs[stmts; t1, t2, _]`: an element goes to the first bucket whose test it passes (a last `_` takes the rest).
+    member p.Buckets(src: Expr, stmts: Stmt list, tests: Expr list) =
+        let last = tests.Length - 1
+        let index =
+            Seq.foldBack (fun (k, t) rest -> if k = last && t = EVar "_" then EInt(int64 k + 1L) else ETern(t, EInt(int64 k + 1L), rest))
+                (List.indexed tests) (EInt 0L)
+        EIter(IBucket tests.Length, src, stmts @ [ SExpr index ])
+
     member p.Postfix() =
         let mutable e = p.Primary()
         let mutable go = true
         while go do
             let j = if isSym "." then pos + 1 else pos // a method call is at its name
             match peek () with
-            | SYM "m{" -> (advance (); e <- EIter(IMap, e, p.MapSection(p.Block "}")))
-            | SYM "f[" ->
+            | SYM("m{" | "f[" | "/{" | "\\{" | "${" | "%{" as opener) ->
                 advance ()
-                match p.Block "]" with
-                // `xs[{ body }]`: map with body, drop results that are zero/empty (`xs[{ >4 => _*2 }]`)
-                | [ SLine l; SExpr(EBlock(_, [], body)) ] when (match List.tryLast body with Some(SExpr(EUn("!b", _))) -> false | _ -> true) ->
-                    e <- EIter(IFilter, EIter(IMap, e, [ SLine l; SExpr(ECall("%dropvoid", [ EGroup body ])) ]), [ SLine l; SExpr(EBin("!=", EVar "_", ECall("zero", []))) ])
-                | block -> e <- EIter(IFilter, e, predicate (p.Section block))
-            | SYM "/{" -> (advance (); e <- EIter(IFold, e, p.Block "}"))
-            | SYM "${" -> (advance (); e <- ESort(e, p.SectionBlock "}"))
-            | SYM "%{" -> (advance (); e <- EOnce(e, p.SectionBlock "}"))
-            | SYM "\\{" -> (advance (); e <- EIter(IScan, e, p.Block "}"))
+                let src, body =
+                    over e (opener = "${") (fun () ->
+                        match opener with
+                        | "m{" -> p.MapSection(p.Block "}")
+                        | "f[" -> p.SectionBlock "]"
+                        | "/{" | "\\{" -> p.Block "}"
+                        | _ -> p.SectionBlock "}")
+                e <-
+                    match opener, body with
+                    // `xs[{ body }]`: map with body, drop results that are zero/empty (`xs[{ >4 => _*2 }]`)
+                    | "f[", [ SLine l; SExpr(EBlock(_, [], body)) ] when (match List.tryLast body with Some(SExpr(EUn("!b", _))) -> false | _ -> true) ->
+                        EIter(IFilter, EIter(IMap, src, [ SLine l; SExpr(ECall("%dropvoid", [ EGroup body ])) ]), [ SLine l; SExpr(EBin("!=", EVar "_", ECall("zero", []))) ])
+                    | "f[", _ ->
+                        match List.rev body with
+                        | SExpr(ECall("%buckets", tests)) :: rest -> p.Buckets(src, List.rev rest, tests)
+                        | _ -> EIter(IFilter, src, body)
+                    | "m{", _ -> EIter(IMap, src, body)
+                    | "/{", _ -> EIter(IFold, src, body)
+                    | "\\{", _ -> EIter(IScan, src, body)
+                    | "${", _ -> ESort(src, body)
+                    | _ -> EOnce(src, body)
             | FOLDOP op -> (advance (); e <- EIterOp(IFold, e, op))
             | SCANOP op -> (advance (); e <- EIterOp(IScan, e, op))
             | SYM "@" -> (advance (); e <- EIndex(e, p.IndexOperand()))
@@ -845,17 +940,17 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
             |> List.map (function
                 | Lit s -> EStr s
                 | Code(src, l, c) ->
-                    let sub = Parser(Array.ofList (Lexer.lex src l c), fnames, shadowed, params, stdAliases, nextId, imports)
+                    let sub = Parser(Array.ofList (Lexer.lex src l c), fnames, shadowed, params, stdAliases, nextId, columns, imports)
                     sub.InterpExpr())
             |> EInterp
         | ID name when isFunc name && isSym ":" -> (advance (); markCall callMark name (p.ExprList()))
         // a parameter may be a block passed in (`apply f x = f: x`, `{_1: _2}`), except where the `:` ends the
         // then-branch of a ternary (`c ? a : b`, `_ > 3 ? _ : 0`)
-        | ID name when isSym ":" && (params.Contains name || (name.StartsWith "_" && Seq.forall System.Char.IsAsciiDigit (name.Substring 1)))
+        | ID name when isSym ":" && (isParam name || (name.StartsWith "_" && Seq.forall System.Char.IsAsciiDigit (name.Substring 1)))
                        && not (p.InThen()) ->
             advance ()
             ECall(callMark + name, p.ExprList())
-        | ID name when zeroArity.Contains name -> ECall(nameMark + name, [])
+        | ID name when zeroArity.Contains name && isFunc name -> ECall(nameMark + name, [])
         | ID name -> EVar name
         | SYM "(" when p.GroupAhead() -> EGroup(p.Block ")")
         | SYM "(" ->
@@ -902,20 +997,25 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         | SYM("&" | "|" as s) when at > 0 && tokens.[at - 1].tok = SYM s -> errAt (at - 1) $"'{s}{s}' is not an operator: write {s}"
         | t -> errAt at ($"expected an expression, found {describeTok t}")
 
-    /// Does `target` occur at this bracket's top level before the statement (or the bracket) ends?
-    member p.Ahead(target: Tok) =
-        let mutable j, depth = pos, 0
-        let mutable found, fin = false, false
-        while not fin do
+    /// The first token at this bracket's top level that is `target` or ends the statement (a TERM, the bracket's closer, EOF).
+    member p.Scan(target: Tok option) =
+        let rec go j depth =
             match tokens.[j].tok with
-            | t when depth = 0 && t = target -> (found <- true; fin <- true)
-            | TERM when depth = 0 -> fin <- true
-            | EOF -> fin <- true
-            | SYM s when opensBracket s -> depth <- depth + 1
-            | SYM(")" | "]" | "}") -> (depth <- depth - 1; if depth < 0 then fin <- true)
-            | _ -> ()
-            j <- j + 1
-        found
+            | EOF -> j
+            | t when depth = 0 && (t = TERM || Some t = target) -> j
+            | SYM s when opensBracket s -> go (j + 1) (depth + 1)
+            | SYM(")" | "]" | "}") -> if depth = 0 then j else go (j + 1) (depth - 1)
+            | _ -> go (j + 1) depth
+        go pos 0
+
+    /// Does `target` occur at this bracket's top level before the statement (or the bracket) ends?
+    member p.Ahead(target: Tok) = tokens.[p.Scan(Some target)].tok = target
+
+    /// Is the statement starting here the last one before `closer`?
+    member p.LastBefore(closer: Tok) =
+        let mutable j = p.Scan None
+        while tokens.[j].tok = TERM do j <- j + 1
+        tokens.[j].tok = closer
 
     /// After `(`: a `;` or an arrow at this paren's top level makes it a statement group `(s1; s2; value)`, `(c => a; b)`.
     member p.GroupAhead() = p.Ahead TERM || p.Ahead(SYM "=>")
@@ -939,7 +1039,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                         let rest = rest.TrimStart()
                         let rest = if rest.StartsWith ":" then "." + rest.Substring 1 else rest // `{n:int}` = `piece.int`
                         let toks = { tok = ID tmp; line = l; col = c } :: Lexer.lex rest l (c + off)
-                        let e = Parser(Array.ofList toks, fnames, shadowed, params, stdAliases, nextId, imports).InterpExpr()
+                        let e = Parser(Array.ofList toks, fnames, shadowed, params, stdAliases, nextId, columns, imports).InterpExpr()
                         fun piece -> EGroup [ SAssign([ EVar tmp ], [ piece ]); SExpr e ]
                 holes.Add((name, conv))
                 lits.Add ""
@@ -956,4 +1056,4 @@ let parse (tokens: Token list) (path: string) : Stmt list =
     let path = System.IO.Path.GetFullPath path
     let imports = { dir = System.IO.Path.GetDirectoryName path; seen = HashSet [ path ] }
     imported.Value.Clear()
-    Parser(Array.ofList tokens, HashSet<string>(), HashSet<string>(), HashSet<string>(), Dictionary(), ref 0, imports).Program()
+    Parser(Array.ofList tokens, HashSet<string>(), HashSet<string>(), HashSet<string>(), Dictionary(), ref 0, ref { declared = Map.empty; here = Set.empty }, imports).Program()

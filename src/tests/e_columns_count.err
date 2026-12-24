@@ -1,0 +1,3 @@
+2:12: error: 2 columns are named but the elements are tuples of 3 values
+2 | println: e{u}
+  |            ^

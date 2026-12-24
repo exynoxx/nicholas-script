@@ -1,0 +1,24 @@
+# nested indexes: the collections once, an index once per element
+y = [3,5,4]
+n = 0
+make = { n += 1; [0,1,2] }
+println: y@(make@i) > 3
+println: n
+n = 0
+step v = { n += 1; v }
+z = [0,1,2]
+println: y@(z@(step: i)) > 3
+println: n
+# a comparison in parentheses or a section belongs to the test around it: k = 1 is skipped
+x = [3]; w = [9,9]
+println: [9]{ (_ = x@k) & w@k > 2 }
+println: [9]{ =x@k & w@k > 2 }
+println: [3,9]{ !(_ = x@k) }
+# a function decides once whether a letter is unknown, whatever is assigned between its calls
+xs = [3,5]
+f v = { r = xs@k > v; k = 1; (r, xs@k) }
+println: f: 3
+k = 0
+println: f: 3
+println: f: 3.5
+println: k

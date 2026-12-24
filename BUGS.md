@@ -92,22 +92,3 @@ f x = {
 ```
 Returns `1`: `seed` in the pattern binds a fresh name and doesn't compare against the outer `seed`. That's
 consistent with the design, but it's an easy trap. Warn when a pattern name shadows a variable in scope.
-
-## 6. `g@i@j = c & x` in a filter compares against `c & x`
-
-Found 2026-11-13 while writing a flood fill over letter zones.
-
-```ns
-g = ["ab","cd"]
-s = %[(9,9)]
-ps = [(0,0),(0,1),(1,0)]
-c = "a"
-println: ps[g@_1@_2 = c]
-println: ps[g@_1@_2 = c & !(_ in s)]
-println: ps[(g@_1@_2) = c & T]
-```
-Output: `[(0,0)]`, `[]`, `[(0,0)]`. Expected `[(0,0)]` all three times.
-
-`ns core` shows the middle filter as `g@_@0@_@1 = (c & not(has(s, _)))`. When the left side is an index (an
-lvalue), `=` gets the precedence of assignment instead of comparison (level 7). A plain `_ = 2 & T` parses correctly
-as `(_ = 2) & T`, and so does wrapping the index in parentheses.

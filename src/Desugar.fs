@@ -71,14 +71,41 @@ let private shifts (p: Prev) =
           for i in ch.Count - 1 .. -1 .. 1 -> Assign(ch.[i], mk (Var ch.[i - 1]))
           yield Assign(ch.[0], mk (Var u)) ]
 
-/// `env` renames the implicit names `_ @ $` to the variables of the innermost block.
+/// Every column declared -> the variable and all its columns, for the typer's hint when one is used where it is unknown.
+let columnDecls = Dictionary<string, string * string list>()
+
+/// Column `part` (of `count`) of a block's element. `sorted` is the declared variable when `${}` sorted it: if that is a
+/// map, the elements are its (key, value) pairs and the columns are the value's parts. `isParam`: a parameter has the same name.
+type private Column = { el: string; part: int; count: int; sorted: string option; isParam: bool }
+/// What a name stands for in a block.
+type private Binding =
+    | Name of core: string * isParam: bool
+    | Part of Column
+
+type private Env = Map<string, Binding>
+let private local v = Name(v, false)
+/// The core variable n stands for: itself unless env renames it.
+let private varOf (env: Env) n = match env.TryFind n with Some(Name(v, _)) -> v | _ -> n
+/// The environment of a block over src, whose element is env's `_`.
+let private withColumns src (env: Env) : Env =
+    match src with
+    | EColumns(_, cols, sorted) ->
+        let el, sorted = varOf env "_", Option.map (varOf env) sorted
+        cols |> List.indexed |> List.filter (snd >> (<>) "_")
+        |> List.fold (fun (m: Env) (k, c) ->
+            let isParam = match env.TryFind c with Some(Name(_, p)) -> p | Some(Part o) -> o.isParam | None -> false
+            m.Add(c, Part { el = el; part = k; count = cols.Length; sorted = sorted; isParam = isParam })) env
+    | _ -> env
+let private clash n = $"'{n}' is both a column and a parameter here: rename one of them"
+
+/// `env` renames the implicit names `_ @ $` to the variables of the innermost block, and holds the columns of the enclosing blocks.
 /// The core node keeps the source position of the AST node, for typer errors.
-let rec private expr (env: Map<string, string>) (e: Expr) : E =
+let rec private expr (env: Env) (e: Expr) : E =
     let c = exprAt env e
     posOf e |> Option.iter (setPos c)
     c
 
-and private exprAt (env: Map<string, string>) (e: Expr) : E =
+and private exprAt (env: Env) (e: Expr) : E =
     let ex = expr env
     let call f args = mk (Call(f, List.map ex args))
     match e with
@@ -95,16 +122,22 @@ and private exprAt (env: Map<string, string>) (e: Expr) : E =
         match (ex (EVar b)).k with
         | Var u -> mk (Var(prevVar n u (n.Length - b.Length)))
         | Index({ k = Var u }, i) -> mk (Index(mk (Var(prevVar n u (n.Length - b.Length))), i)) // `_1'` in an iter block
+        | Call("%column", { k = Var u } :: k) -> mk (Call("%column", mk (Var(prevVar n u (n.Length - b.Length))) :: k))
         | _ -> fail line $"'{n}': ' (previous iteration) only follows a variable name"
     | EVar n when n.Length > 1 && n.[0] = '_' && n.[1] = '0' -> fail line $"'{n}' is not a name: block arguments and element parts count from _1"
     | EVar n when n.Length > 1 && n.[0] = '_' && env.ContainsKey "_#" -> // `_1 _2` in an iter block: element parts
-        mk (Index(mk (Var env.["_#"]), mk (Int(int64 n.[1..] - 1L))))
+        mk (Index(mk (Var(varOf env "_#")), mk (Int(int64 n.[1..] - 1L))))
     // `i` in an iter block is its index unless a variable `i` exists: the typer picks (`i|` ix i)
-    | EVar "i" when not (env.ContainsKey "i") && env.ContainsKey "@" -> mk (Call("i|", [ mk (Var env.["@"]); mk (Var "i") ]))
+    | EVar "i" when not (env.ContainsKey "i") && env.ContainsKey "@" -> mk (Call("i|", [ mk (Var(varOf env "@")); mk (Var "i") ]))
     | EVar n when n.Length > 1 && n.[0] = '_' && Seq.forall System.Char.IsDigit n.[1..] && env.ContainsKey "_blk" ->
-        namesParts.Add(int env.["_blk"]) |> ignore
+        namesParts.Add(int (varOf env "_blk")) |> ignore
         mk (Var n)
-    | EVar n -> mk (Var(defaultArg (Map.tryFind n env) n))
+    | EVar n ->
+        match env.TryFind n with
+        | Some(Part c) when c.isParam -> (let l, col = defaultArg (posOf e) (line, 0) in failAt l col (clash n))
+        | Some(Part c) -> mk (Call("%column", [ mk (Var c.el); mk (Int(int64 c.part)); mk (Int(int64 c.count)) ] @ [ for v in Option.toList c.sorted -> mk (Var v) ]))
+        | _ -> mk (Var(varOf env n))
+    | EColumns(x, _, _) -> ex x
     | EArr xs -> mk (Arr(List.map ex xs))
     | ETuple xs -> call "tuple" xs
     | EBin("**", EArr [ x ], n) -> call "repeat" [ x; n ] // [x]**n: n copies of x; other arrays are repeated in Typer.typeBin
@@ -118,37 +151,37 @@ and private exprAt (env: Map<string, string>) (e: Expr) : E =
     | ECall(f, _) when f = callMark + "ret" -> fail line "ret: only as a statement of a block, `ret: v` or `cond ? ret: v`"
     | ECall(f, args) when f.StartsWith callMark || f.StartsWith nameMark || f.StartsWith negMark -> // a block param may shadow the function
         let n = f.Substring 1
-        call (f.Substring(0, 1) + defaultArg (Map.tryFind n env) n) args
+        call (f.Substring(0, 1) + varOf env n) args
     | ECall(f, args) -> call f args
     | EIndex(x, ERange(a, b)) -> call "slice" [ x; a; b ]
     | EIndex(x, i) -> mk (Index(ex x, ex i))
     | EHas(x, k) -> call "has" [ x; k ]
-    | EIter(kind, src, body) -> iter (ownsI body env) kind (ex src) (fun env' -> block env' body)
+    | EIter(kind, src, body) -> iter (ownsI body env) kind (ex src) (fun env' -> block (withColumns src env') body)
     | ESort(src, body) ->
         // x{(key, @, _)}.sort{_3}: the index breaks ties, so equal keys keep their order; a map sorts its (k,v) pairs
         let keyed =
             iter (ownsI body env) IMap (mk (Call("entries", [ ex src ]))) (fun env' ->
-                let ss = block env' body
+                let ss = block (withColumns src env') body
                 let last = ss |> List.findIndexBack (function Do _ -> true | _ -> false)
                 ss |> List.mapi (fun j s ->
                     match s with
-                    | Do key when j = last -> Do(mk (Call("tuple", [ key; mk (Var env'.["@"]); mk (Var env'.["_"]) ])))
+                    | Do key when j = last -> Do(mk (Call("tuple", [ key; mk (Var(varOf env' "@")); mk (Var(varOf env' "_")) ])))
                     | s -> s))
-        iter env IMap (mk (Call("sort", [ keyed ]))) (fun env' -> [ Do(mk (Index(mk (Var env'.["_"]), mk (Int 2L)))) ])
+        iter env IMap (mk (Call("sort", [ keyed ]))) (fun env' -> [ Do(mk (Index(mk (Var(varOf env' "_")), mk (Int 2L)))) ])
     | EOnce(src, body) ->
         // seen = %[]; src[_ in seen ? false : (seen += _; true)]{body}: pushes onto a queue source are visited too (BFS)
         let seen = fresh "seen"
         let v n = mk (Var n)
         let fresh1 =
             iter env IFilter (ex src) (fun e ->
-                let x = v e.["_"]
+                let x = v (varOf e "_")
                 [ Do(mk (If(mk (Call("has", [ v seen; x ])), mk (Bool false),
                             mk (Seq([ Assign(seen, mk (Bin("+", v seen, x))) ], mk (Bool true)))))) ])
-        let once = iter (ownsI body env) IMap fresh1 (fun env' -> block env' body)
+        let once = iter (ownsI body env) IMap fresh1 (fun env' -> block (withColumns src env') body)
         mk (Seq([ Assign(seen, mk (Call("set", [ mk (Arr []) ]))) ], once))
     | EIterOp(kind, src, op) ->
-        iter env kind (ex src) (fun (env': Map<string, string>) ->
-            let acc, el = mk (Var env'.["$"]), mk (Var env'.["_"])
+        iter env kind (ex src) (fun (env': Env) ->
+            let acc, el = mk (Var(varOf env' "$")), mk (Var(varOf env' "_"))
             let body =
                 match op with
                 | ">" -> If(mk (Bin(">", acc, el)), acc, el)
@@ -159,7 +192,7 @@ and private exprAt (env: Map<string, string>) (e: Expr) : E =
         // implicit names belong to the innermost block; named params of enclosing blocks stay visible.
         // A param is a fresh local copied from its `_i`, so assigning it never touches an outer variable.
         let outer = env |> Map.filter (fun k _ -> not (k.StartsWith "_" || k = "@" || k = "$"))
-        let env' = List.concat ps |> List.filter ((<>) "_") |> List.fold (fun (m: Map<_, _>) p -> m.Add(p, $"{p}'{id}")) (outer.Add("_", "_1").Add("_blk", string id))
+        let env' = List.concat ps |> List.filter ((<>) "_") |> List.fold (fun (m: Env) p -> m.Add(p, Name($"{p}'{id}", true))) (outer.Add("_", local "_1").Add("_blk", local (string id)))
         let bind =
             ps |> List.mapi (fun i group ->
                 let arg = mk (Var $"_{i + 1}")
@@ -179,7 +212,7 @@ and private exprAt (env: Map<string, string>) (e: Expr) : E =
         let t = fresh "_"
         let saved = loop
         loop <- None // the arms run per element, but outside the loop's `x'` shifts
-        let arms = expr (env.Add("_", t).Add("_#", t)) arms
+        let arms = expr (env.Add("_", local t).Add("_#", local t)) arms
         loop <- saved
         mk (MatchOn(ex x, t, arms, (kind = "filter")))
     | EGroup body ->
@@ -187,15 +220,15 @@ and private exprAt (env: Map<string, string>) (e: Expr) : E =
         | Do last :: rest -> mk (Seq(List.rev rest, last))
         | _ -> fail line "empty group: ( ) needs a value"
 
-/// A block assigning `i` keeps it a variable, not the index.
-and private ownsI body (env: Map<string, string>) =
+/// A block assigning `i` keeps it a variable, not the index (a parameter or column `i` already is not).
+and private ownsI body (env: Env) =
     let isI lv = lv = EVar "i"
-    if body |> List.exists (function SAssign(lvs, _) -> List.exists isI lvs | SCompound(_, lv, _) -> isI lv | _ -> false)
-    then env.Add("i", "i") else env
+    if not (env.ContainsKey "i") && body |> List.exists (function SAssign(lvs, _) -> List.exists isI lvs | SCompound(_, lv, _) -> isI lv | _ -> false)
+    then env.Add("i", local "i") else env
 
-and private iter env kind src (mkBody: Map<string, string> -> S list) =
+and private iter env kind src (mkBody: Env -> S list) =
     let el, ix, acc = fresh "_", fresh "@", fresh "$"
-    let env' = env.Add("_", el).Add("_#", el).Add("@", ix).Add("$", acc)
+    let env' = env.Add("_", local el).Add("_#", local el).Add("@", local ix).Add("$", local acc)
     let saved, p = loop, newLoop ()
     loop <- Some p
     let body = mkBody env'
@@ -254,7 +287,10 @@ and private stmt1 env (s: Stmt) : S list =
     let assign lv (value: E) =
         match lv with
         | _ when (root lv).IsSome -> fail line $"cannot assign to '{(root lv).Value}': a previous-iteration value is read-only"
-        | EVar n -> [ Assign(defaultArg (Map.tryFind n env) n, value) ]
+        | EVar n ->
+            match env.TryFind n with
+            | Some(Part c) -> fail line (if c.isParam then clash n else $"cannot assign to '{n}': it names a column here")
+            | _ -> [ Assign(varOf env n, value) ]
         | EIndex(x, i) when plain value -> [ SetIdx(ex x, ex i, value) ]
         | EIndex(x, i) ->
             let t = fresh "t"
@@ -273,7 +309,14 @@ and private stmt1 env (s: Stmt) : S list =
         loop <- saved
         [ While(c, body @ shifts p @ condInits) ]
     | SAssign([ lv ], [ e ]) -> assign lv (ex e)
+    | SColumns(x, cs, e) ->
+        for c in cs do if c <> "_" then columnDecls.[c] <- (x, cs)
+        // first, so that the assignment stays the last statement: a block ending in it gives its value
+        Do(mk (Call("%columns", [ for c in cs -> mk (Str c) ]))) :: assign (EVar x) (ex e) // see Typer.undefined
     | SAssign(lvs, [ e ]) ->
+        match e with
+        | EIter(IBucket n, _, _) when n <> lvs.Length -> fail line $"{lvs.Length} names on the left but the filter has {n} buckets"
+        | _ -> ()
         // the typer checks the value has as many parts as there are names
         let t, value = fresh "t", mk (Call("destructure", [ ex e; mk (Int(int64 lvs.Length)) ]))
         posOf e |> Option.iter (setPos value)
@@ -294,7 +337,7 @@ and private stmt1 env (s: Stmt) : S list =
     | SCompound(op, lv, e) ->
         // `ok |= x@i > 3`: the right side is a query by itself (Unknowns.fs), ok isn't part of its test
         let v = ex e
-        assign lv (mk (Bin(op, ex lv, (if isTest v then mk (Seq([], v)) else v))))
+        assign lv (mk (Bin(op, ex lv, (if isTest v then mk (Call("%query", [ v ])) else v))))
 
 /// Debug mode: after every assignment to a user variable, `println:"line: x = "+x`.
 let rec private debugE (e: E) : E =
@@ -525,5 +568,6 @@ let desugar (prog: Stmt list) : S list =
     arity.Clear(); namesParts.Clear()
     prevOf.Clear()
     loop <- None
+    columnDecls.Clear()
     let core = stmts Map.empty prog
     if debug then debugSS core else core |> inlineRanges |> fuseChains
