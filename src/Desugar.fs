@@ -420,11 +420,11 @@ let private inlineRanges (prog: S list) : S list =
     rwSS prog
 
 /// Calls fe on every expression and fs on every statement nested in ss / e.
-let rec private visitSS (fe: E -> unit) (fs: S -> unit) (ss: S list) =
+let rec visitSS (fe: E -> unit) (fs: S -> unit) (ss: S list) =
     for s in ss do
         fs s
         mapS (visitE fe fs) (fun b -> visitSS fe fs b; b) s |> ignore
-and private visitE fe fs (e: E) : E =
+and visitE fe fs (e: E) : E =
     fe e
     mapE (visitE fe fs) (fun b -> visitSS fe fs b; b) e
 

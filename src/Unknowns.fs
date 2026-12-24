@@ -15,11 +15,7 @@ let private failOn (e: E) msg =
 /// The names assigned anywhere in e.
 let private assigned (e: E) : HashSet<string> =
     let names = HashSet<string>()
-    let rec go e = Desugar.mapE go (List.map goS) e
-    and goS s =
-        (match s with Assign(n, _) -> names.Add n |> ignore | _ -> ())
-        Desugar.mapS go (List.map goS) s
-    go e |> ignore
+    Desugar.visitE ignore (function Assign(n, _) -> names.Add n |> ignore | _ -> ()) e |> ignore
     names
 
 /// Can a name be an unknown in `scope`: a letter without a variable, there or by an assignment in scope itself?
