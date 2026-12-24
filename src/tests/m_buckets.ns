@@ -1,0 +1,68 @@
+# several tests in one filter: each element goes to the first it passes
+xs = [3,1,4,1,5,9,2,6]
+p = 4
+lo,eq,hi = xs[<p, =p, >p]
+println: lo
+println: eq
+println: hi
+println: xs[<p, >p]                    # passes no test: dropped
+println: [3,0,4,1][>2, _]              # a last _ takes the rest, 0 too
+println: xs[%3=0, %3=1, _]
+println: xs[1, 2, _]                   # a bare literal compares
+odd x = x%2=1
+println: xs[odd, _]
+println: xs[!odd, >4, _]
+println: xs[!{_>2}, _]
+split xs c d = xs[c, !d, _]
+println: split: 9, {_<3}, {_<6}
+s = %[1,2]
+println: 5[in s, _]
+println: ["b","a","c"][@=0, i=1, _]
+println: 5[_'=0, _'=1, _]
+println: [(1,2),(3,1),(5,5)][_1<_2, _1>_2]
+println: xs[t = _*2; t<4, t>6]         # statements first
+println: xs[<2,
+  >5]
+# the result is an array: map it, index it, count it
+println: xs[<3, >5]{#_}/*
+println: xs[<3, >5]@1
+println: #xs[<3, >5]
+# sources: the buckets are of the kind a filter gives
+println: 10[%2=0, %3=0, _]
+println: 1..10{_*_}[<20, >50]
+println: "hello world"[in "aeiou", ws, _]
+println: "a1b2 c"[!ws][isdigit, _]
+println: [1->5,2->50,3->500][<10, >100]
+println: %[1,2,3,4][=2, =3]
+println: Q[5,1,7][<4, _]
+println: PQ[(3,"a"),(1,"b"),(2,"c")][@<2, _]
+println: BT[5,1,7][<4, _]
+# one pass: a chain runs once, and a test only when the ones before it failed
+c = 0
+println: [1,2,3]{c += 1; _}[<2, >2]
+println: c
+c = 0
+println: 5[(c += 1; _<2), (c += 10; _<4), _]
+println: c
+# empty buckets have the element type
+none, w = ["x","y"][="z", ="w"]
+none ++= ["new"]
+println: none
+println: w
+println: [][>1, <0]
+# commas that keep their meaning: calls, assignments, arrows
+over a b = a>b
+println: 5[over:_,2]
+k = T
+println: 5[k = over:_,2]
+println: 5[<1, over:_,2]
+println: 5[(over:_,2), _]
+println: [(1,2),(3,1)][a,b = _; a<b]
+println: [(1,2),(3,1)][a,b = _; a<b, a>b]
+println: 5[1, 2 => T; F]
+println: 5[1, >3 => T; F]
+# = compares, binding like any comparison
+m = [0,1,0,1]
+println: 4[m@_ = 1 & _>1, m@_ = 0 & _<2, _]
+qs xs = { #xs<2 => xs; l,e,h = xs[<xs@0, =xs@0, _]; (qs:l) ++ e ++ qs:h }
+println: qs: xs

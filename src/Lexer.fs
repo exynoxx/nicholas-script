@@ -10,7 +10,7 @@ let private symbols =
     [ ">>>="; ">>>"; "^^="; "**="; "++="; "<<="; ">>="; "^^"; "**"; "++"; "<<"; ">>"; "^="; "!="; "<="; ">="; ".."; "->"; "=>"; "+="; "-="; "*="; "/="; "%="; "&="; "|="; "??="; "??"; ":="
       "+"; "-"; "*"; "/"; "%"; "="; "<"; ">"; "&"; "|"; "^"; "?"; ":"; ","; "."; "("; ")"; "["; "]"; "{"; "}"; "#"; "!" ]
 
-/// A block starting with one of these gets an implicit `_` on its left (operator section).
+/// A block (or a filter's next test, after a comma) starting with one of these gets an implicit `_` on its left (operator section).
 let private sectionOps = set [ "+"; "*"; "**"; "/"; "%"; "^^"; "++"; "^"; "<<"; ">>"; ">>>"; ">>>"; "="; "!="; "<"; ">"; "<="; ">="; "&"; "|" ]
 let private openers = set [ "{"; "m{"; "f["; "/{"; "\\{"; "${"; "%{" ]
 let private foldOps = [ "+"; "*"; ">"; "<"; "&"; "|"; "^"; "-" ]
@@ -79,7 +79,8 @@ let lex (src: string) (startLine: int) (startCol: int) : Token list =
             stmtIndent <- indents.Pop()
         | _ -> ()
         if stack.Count > depth then (indents.Push stmtIndent; openIndents.Push(lineIndent ()))
-        if openers.Contains s then sectionPending <- true
+        // each test of a filter's comma list may be a section too: `xs[<p, >p]`
+        if openers.Contains s || (s = "," && stack.Count > 0 && (let o, _, _ = stack.Peek() in o = 'f')) then sectionPending <- true
     let term () =
         match last () with
         | TERM -> ()

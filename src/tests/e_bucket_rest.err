@@ -1,0 +1,3 @@
+1:12: error: the bucket `_` takes every element left, so it must be the last one
+1 | println: 5[<1, _, >2]
+  |            ^

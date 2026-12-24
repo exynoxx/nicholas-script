@@ -45,7 +45,7 @@ Stars rate how new the idea is; cost is the rough implementation effort.
 | 20 | Columns | `e(u,v,w) = [(0,1,4),…]` names the tuple parts in every block over `e`: `e[u=0]{w}/+`; compile time only | ★★ | medium |
 | 21 | Gap operators | an operator alone in a block goes between neighbours: `xs{<}.all` sorted, `xs{=}.any`, `xs{,}` pairs | ★★ | low |
 | 22 | Runs | `xs[<]` cuts an array wherever neighbours fail the comparison: `[1,3,5,2,4][<]` → `[[1,3,5],[2,4]]`, `xs[<]{#_}/>` longest rising streak; partner to 21; looks like `xs/<` (min) | ★★ | low |
-| 23 | Buckets | several tests in one filter, each element goes to the first it passes: `lo,eq,hi = xs[<p, =p, >p]`; one pass | ★★ | medium |
+| 23 | Buckets | several tests in one filter, each element goes to the first it passes: `lo,eq,hi = xs[<p, =p, >p]`; one pass. **Done**: gives an array of buckets (`xs[<p, >p]{#_}`), a last `_` takes the rest, else dropped | ★★ | medium |
 
 ### Replacing `cond ~{ body }`
 
