@@ -82,8 +82,10 @@ println:"hello"             # => hello
 println:T                   # => T    (true)
 println:F                   # => F    (false)
 
-# Calling a function is "name:args". Arguments run to the end of the statement.
+# Calling a function is "name:args". Arguments run to the end of the statement,
+# or without a space after the ":" to the first operator with spaces around it.
 println:1+2*3               # => 7
+println: 1+2 * 3            # => 9      (an operator without spaces binds tighter than one with)
 println:2^^10               # => 1024   (power is ^^, since ^ is xor)
 println:7/2                 # => 3
 println:-7/2                # => -4     (integer / and % are floor division)
@@ -124,7 +126,8 @@ println:"9 lives"+0         # => 9 lives0
 println:0+"9 lives"         # => 9      (strtol-style: longest valid prefix)
 
 # Explicit casts are just functions named after the type.
-println:int:"42"+1          # => 421    (args run to the end: int:("42"+1))
+println:int:"42"+1          # => 421    (no spaced operator: int:("42"+1))
+println: int:"42" + 1       # => 43     (a spaced operator ends the arguments of int:)
 println:(int:"42")+1        # => 43
 println:str:3.5             # => 3.5
 println:bool:0              # => F
@@ -254,7 +257,7 @@ println:#"hello"            # => 5
 
 # The ternary is the if/else.
 n = 15
-println:n%2 ? "odd" : "even"                        # => odd
+println: n%2 ? "odd" : "even"                       # => odd
 n>10 ? println:"big"                                # => big   (no else: runs only when true)
 println:!n%15?"FizzBuzz":!n%5?"Buzz":!n%3?"Fizz":n  # => FizzBuzz
 
@@ -281,7 +284,7 @@ println:[1,2,3]{ 2 => "two"; "-" }                     # => ["-","two","-"]
 sign x = { x<0 => -1; x=0 => 0; 1 }
 println:sign:-4                                        # => -1
 # ?[ ] keeps the elements matching an arm.
-println:[1,2,5,9,12] ?[ 1, 2; >8 ]                     # => [1,2,9,12]
+println: [1,2,5,9,12] ?[ 1, 2; >8 ]                    # => [1,2,9,12]
 
 # ==================================================
 # 7. Functions
@@ -314,7 +317,7 @@ println:fib:20              # => 6765
 
 # Base cases come first; a parameter may carry a guard (< > <= >= != in).
 fb n<2 = n
-fb n = (fb:n-1) + fb:n-2
+fb n = fb:n-1 + fb:n-2
 println:fb:20               # => 6765
 
 # Blocks capture variables by reference.

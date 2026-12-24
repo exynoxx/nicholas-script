@@ -83,6 +83,9 @@ operators spaced alike the table applies, so `a+b*c` = `a + b * c` = `a+(b*c)`. 
 - An arrow's or match arm's leading comparison (§5) is a comparison with `_` written in front: `>2 & _<5 => v` tests `_>2 & _<5`.
   So `>a + 1` is `(_>a) + 1`; write `>a+1`.
 - `!` always takes a whole comparison: `!a = b` = `!a=b` = `!(a=b)`; `!a&b` = `(!a)&b`.
+- A call `f:args` (also `x.f:args`) with no whitespace around its `:` takes unspaced arguments, and any spaced operator, `in`,
+  `??`, `?` or `?[` ends it: `fib:n-1 + fib:n-2` is `(fib:(n-1)) + (fib:(n-2))`, `odd:x ? a : b` tests `odd:x`. `f: a + b` takes everything.
+  Commas continue it either way, spaced or not: `max:a, b + 1` is `(max:a,b) + 1`. So `println:a + b` is an error (println gives no value): write `println: a + b`.
 - `..` always stays at level 0, and only unspaced operators belong to its end: `0..n-1` is `0..(n-1)`, `0..n - 1` is `(0..n) - 1`.
 
 | Level | Ops | Assoc |
@@ -99,7 +102,7 @@ operators spaced alike the table applies, so `a+b*c` = `a + b * c` = `a+(b*c)`. 
 | 8 logic   | `&` then `^` (xor) then `\|` (short-circuit on bools; bitwise on ints; set ops on sets) | left |
 | 8.5 map default | `m ?? d` (m with default value d for missing keys, see maps) | left |
 | 9 ternary | `x ?[…]` match filter (§5); `c ? a : b`; `c ? a` without `:` runs `a` only when `c` holds (void); branches of unrelated types run as a statement (void) | right |
-| 10 call   | `f:a,b` (args extend to end of statement / closing bracket, so `(f:1,2, f:3,4)` is an error: write `((f:1,2), f:3,4)`; passing a block more arguments than it has parameters / highest `_k` is an error). `IDENT:` is a call only if the name is bound to a block or built-in; otherwise `:` belongs to a ternary. A block can be passed to a function and called through its parameter (`apply f x = f: x`, `{_1: _2}`), except in a ternary's then-branch, where `p :` is the ternary's `:` (write `c ? (f: x) : y`) | right |
+| 10 call   | `f:a,b` (with a space after the `:`, args extend to end of statement / closing bracket: `f: a + b`; without one a spaced operator ends them: `f:a + b` is `(f:a) + b`, see below. Commas always continue them, so `(f:1,2, f:3,4)` is an error: write `((f:1,2), f:3,4)`; passing a block more arguments than it has parameters / highest `_k` is an error). `IDENT:` is a call only if the name is bound to a block or built-in; otherwise `:` belongs to a ternary. A block can be passed to a function and called through its parameter (`apply f x = f: x`, `{_1: _2}`), except in a ternary's then-branch, where `p :` is the ternary's `:` (write `c ? (f: x) : y`) | right |
 | 11 assign | `x = e`, `a,b = b,a`; `x := e` inside an expression | right |
 
 `=` in expression position is equality; at statement start with an lvalue on the left it is assignment. A statement `a = b` whose left side isn't an lvalue (`3 = x`, `(x) = 3`, `T = 5`) is an error unless it is a block's last statement (its value).
@@ -341,7 +344,7 @@ as the definition's `=`): equality with a constant is a literal pattern, anythin
 ```
 fib 0 = 0
 fib 1 = 1
-fib n = (fib: n-1) + (fib: n-2)
+fib n = fib:n-1 + fib:n-2
 f (0, 0) [a, b, c] = a + b     # f:(0,0),[1,2,3] → 3
 f tup arr = arr.sum
 step "noop" = 0
@@ -500,7 +503,7 @@ expr                       # expression statement
 ```
 
 `?? stmt` catches every runtime error raised while stmt runs (missing map key, index out of range, popping an empty
-queue, division by zero, ...), including inside functions it calls: `?? println:m@a + m@b` prints only if both keys
+queue, division by zero, ...), including inside functions it calls: `?? println: m@a + m@b` prints only if both keys
 exist, `?? out@k = m@a + m@b` assigns only if every read succeeds. Effects that happened before the failure stay
 (`?? xs{println:m@_}` prints up to the first missing key), and so do variables it assigned. The statement's temporaries are
 released; locals of a user function that panicked inside it leak.
@@ -555,6 +558,7 @@ n = int:read; println: 1..(n+1)/*                       # factorial
 
 ## 9. Grammar (EBNF)
 The binary levels (`logic` … `pow`) hold twice: with spaced operators, whose innermost operand is a `logic` with unspaced ones (§3).
+An unspaced `FUNC:` takes an `exprlist` of unspaced operators only.
 ```
 program   = { stmt TERM } ;
 TERM      = NEWLINE | ";" ;

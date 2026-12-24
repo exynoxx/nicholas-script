@@ -16,7 +16,7 @@ println:w{_+_}.join
 a = 7
 b = "x"
 println:"a={a} b={b} c={a*2}!"
-println:b + a + b + 1.5 + T
+println: b + a + b + 1.5 + T
 
 # s = s + e in a loop that touches s nowhere else
 s = ""

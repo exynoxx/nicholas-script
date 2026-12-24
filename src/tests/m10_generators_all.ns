@@ -5,7 +5,7 @@ println:#lines               # the rest
 println:(chars:"hello")[_ != "l"]/+
 println:(chars:"hello")@4
 println:("a,bb,,ccc".split:","){#_}
-println:("a,bb,,ccc".split:",")[_ = ""]@0 = ""
+println: ("a,bb,,ccc".split:",")[_ = ""]@0 = ""
 println:"x y z"/" "
 m = [->] ?? 0
 "abbccc"{m@_ += 1}

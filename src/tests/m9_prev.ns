@@ -9,9 +9,9 @@ println:xs{_''}                # two back
 println:xs{@ - @'}
 println:[(1,2),(3,4)]{_2'}
 s = 0
-1..5{s += _; println:s - s'}   # s' is s at the end of the previous iteration (zero first, not the outer 0)
+1..5{s += _; println: s - s'}   # s' is s at the end of the previous iteration (zero first, not the outer 0)
 i = 0
-i < 4 ~{ i += 1; println:i * 10 + i' + i'' }
+i < 4 ~{ i += 1; println: i * 10 + i' + i'' }
 # zero values
 println:[1.5,2.5]{_'}
 println:["a","b","c"]{_' + _}

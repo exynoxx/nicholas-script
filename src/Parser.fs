@@ -628,24 +628,37 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         if paren then expect ")"
         List.ofSeq rest
 
-    member p.ExprList() =
-        let items = ResizeArray [ p.Expr() ]
-        while accept "," do items.Add(p.Expr())
+    member p.ExprList() = p.ListOf 0
+
+    /// A call's arguments, from its `:`. `f: a + b` takes everything; `f:a + b` only unspaced operators, so ` +` ends
+    /// the call. Commas always continue it, however they are spaced.
+    member p.Args() =
+        let min = if spaced pos then 0 else unspaced
+        advance ()
+        p.ListOf min
+
+    member p.ListOf(min: int) =
+        let items = ResizeArray [ p.ExprFrom min ]
+        while accept "," do items.Add(p.ExprFrom min)
         List.ofSeq items
 
-    member p.Expr() : Expr =
+    member p.Expr() : Expr = p.ExprFrom 0
+
+    /// An expression of the operators that bind at least as tightly as `min` (see Power), `?` and `?[` included.
+    member p.ExprFrom(min: int) : Expr =
         // `lv := e` assigns inside an expression (a ternary branch, a filter); its value is lv's new value
         if p.AssignAhead() = Some ":=" then
             let lv = p.LValues().Head
             advance ()
-            let e = p.Expr()
+            let e = p.ExprFrom min
             EGroup [ SAssign([ lv ], [ e ]); SExpr lv ]
         else
-        let c = p.Binary(0, 0)
+        let c = p.Binary(min, 0)
         let j = pos
-        if accept "?" then
-            let a = p.Expr()
-            mark j (if accept ":" then ETern(c, a, p.Expr()) else onlyIf c a)
+        if min > 0 && spaced pos then c
+        elif accept "?" then
+            let a = p.ExprFrom min
+            mark j (if accept ":" then ETern(c, a, p.ExprFrom min) else onlyIf c a)
         elif isSym "?{" then err "`?{ }` is gone: write arrows in a block or group, e.g. `(x<0 => -1; x=0 => 0; 1)`, `xs{ >9 => \"big\"; \"small\" }`, `f = { 0 => \"zero\"; \"other\" }`"
         elif accept "?[" then p.MatchFilter c
         else c
@@ -803,7 +816,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                     e <- EIndex(e, EInt(int64 f.[1] - int64 '1')) // `t._1` is `t@0`
                 | ID f ->
                     advance ()
-                    let args = if accept ":" then p.ExprList() else []
+                    let args = if isSym ":" then p.Args() else []
                     e <- ECall((match stdAliases.TryGetValue f with | true, b -> b | _ -> f), e :: args)
                 | t -> err ($"expected a function name after '.', found {describeTok t}")
             | _ -> go <- false
@@ -873,13 +886,12 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                     let sub = Parser(Array.ofList (Lexer.lex src l c), fnames, shadowed, params, stdAliases, nextId, imports)
                     sub.InterpExpr())
             |> EInterp
-        | ID name when isFunc name && isSym ":" -> (advance (); markCall callMark name (p.ExprList()))
+        | ID name when isFunc name && isSym ":" -> markCall callMark name (p.Args())
         // a parameter may be a block passed in (`apply f x = f: x`, `{_1: _2}`), except where the `:` ends the
         // then-branch of a ternary (`c ? a : b`, `_ > 3 ? _ : 0`)
         | ID name when isSym ":" && (params.Contains name || (name.StartsWith "_" && Seq.forall System.Char.IsAsciiDigit (name.Substring 1)))
                        && not (p.InThen()) ->
-            advance ()
-            ECall(callMark + name, p.ExprList())
+            ECall(callMark + name, p.Args())
         | ID name when zeroArity.Contains name -> ECall(nameMark + name, [])
         | ID name -> EVar name
         | SYM "(" when p.GroupAhead() -> EGroup(p.Block ")")
