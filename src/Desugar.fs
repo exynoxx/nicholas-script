@@ -359,6 +359,20 @@ let mapS (f: E -> E) (fs: S list -> S list) (s: S) : S =
     | Do e -> Do(f e)
     | Line _ -> s
 
+/// Every variable e reads, blocks included (`i` in an iteration block is the block's index, not a variable).
+let reads (e: E) : string list =
+    let found = ResizeArray<string>()
+    let rec go (e: E) =
+        match e.k with
+        | Var n -> found.Add n; e
+        | Call("i|", _) -> e
+        | _ -> mapE go (List.map goS) e
+    and goS s = mapS go (List.map goS) s
+    go e |> ignore
+    List.ofSeq found
+
+let isLetter (n: string) = n.Length = 1 && System.Char.IsLetter n.[0]
+
 /// `a = lo..hi` never builds the array when `a` is assigned once and only iterated (`a{…}`, `#a[…]`, `a/+`) or counted (`#a`):
 /// the bounds go to temps and each `a` source becomes the range again, which Lower loops over as a counter.
 let private inlineRanges (prog: S list) : S list =
@@ -459,6 +473,12 @@ let private fuseChains (prog: S list) : S list =
                     | _ -> ())
                 (fun s -> match target s with Some n when fv.Contains n -> ok <- false | _ -> ()) [ s ]
         ok
+    // does an index in e read a letter that is never assigned: a query (Unknowns.fs), which the typer makes a loop?
+    let ranges (e: E) =
+        let mutable found = false
+        let unassigned n = isLetter n && not (assigns.ContainsKey n)
+        visitE (fun x -> match x.k with Index(_, i) when reads i |> List.exists unassigned -> found <- true | _ -> ()) ignore e |> ignore
+        found
     // replaces the one `a` in s if it is evaluated once (not in a loop body, a block or match arms) and not
     // written through (`a@0 = 5` must not write into the chain's source)
     let subst (a: string) (chain: E) (s: S) =
@@ -469,6 +489,7 @@ let private fuseChains (prog: S list) : S list =
             | Iter it -> rebuild x (Iter { it with src = e it.src })
             | MatchOn(sub, t, arms, f) -> rebuild x (MatchOn(e sub, t, arms, f))
             | Fn _ -> x
+            | _ when isTest x && ranges x -> x
             | _ -> mapE e ss x
         and st s =
             match s with

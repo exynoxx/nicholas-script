@@ -62,6 +62,13 @@ and S =
 
 let mk k = { k = k; t = TUnk }
 
+/// A comparison, `in`, `!`, or `& | ^` with a test on some side (`on@i & x@i > 3`).
+let rec isTest (e: E) =
+    match e.k with
+    | Bin(("&" | "|" | "^"), a, b) -> isTest a || isTest b
+    | Bin(("=" | "!=" | "<" | ">" | "<=" | ">="), _, _) | Call(("has" | "not"), _) -> true
+    | _ -> false
+
 let rec showTy t =
     match resolve t with
     | TInt -> "int"

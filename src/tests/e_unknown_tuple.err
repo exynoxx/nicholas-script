@@ -1,3 +1,0 @@
-2:16: error: an unknown index ranges over an array, a string or a map, not (int,int)
-2 | println: g@i@i > 1
-  |                ^
