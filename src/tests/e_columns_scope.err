@@ -1,0 +1,3 @@
+2:15: error: undefined variable 'u'
+2 | println: e{v}{u}
+  |               ^

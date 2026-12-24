@@ -101,6 +101,7 @@ type Expr =
 and Stmt =
     | SAssign of Expr list * Expr list
     | SCompound of string * Expr * Expr
+    | SColumns of string * string list * Expr // `e(u,v) = x`: names the parts of e's elements in the blocks over e
     | SWhile of Expr * Stmt list
     | SExpr of Expr
     | SLine of int
@@ -170,6 +171,7 @@ and showStmt (s: Stmt) : string =
     match s with
     | SAssign(lvs, es) -> $"SAssign([{list lvs}], [{list es}])"
     | SCompound(op, lv, e) -> $"SCompound({op}, {showExpr lv}, {showExpr e})"
+    | SColumns(x, cs, e) -> $"SColumns({x}, {cs}, {showExpr e})"
     | SWhile(c, body) -> $"SWhile({showExpr c}, {showStmts body})"
     | SExpr e -> $"SExpr {showExpr e}"
     | SLine n -> $"SLine {n}"

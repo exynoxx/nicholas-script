@@ -578,6 +578,12 @@ and private typeAt (e: E) : E =
         // --debug of a block variable: typing the bare `f` would call it
         | Call("debug", [ _; { k = Var n } ]) when (match lookup n with Some u -> (match resolve varTy.[u] with TFn _ -> true | _ -> false) | None -> false) ->
             typed (Int 0L) TInt
+        | Call("%column", [ x; k; { k = Int n } ]) -> // part k of an element of `e(u,v,w) = …`, which names n columns
+            let x = typeE x
+            match resolve x.t with
+            | TTup ts when ts.Length <> int n -> err $"{n} columns are named but the elements are tuples of {ts.Length} values"
+            | TInt | TFloat | TBool as t -> err $"{n} columns are named but the elements are {showT t}"
+            | _ -> typeIndex x (typeE k)
         | Call("len", [ { k = Iter it } ]) when (it.kind = IFilter || it.kind = IMap) && (lookup "len").IsNone -> typeIter it None true None
         | Call("set", [ { k = Iter it } ]) when (it.kind = IFilter || it.kind = IMap) && (lookup "set").IsNone -> typeIterInto true it None false None
         | Call(name, args) ->

@@ -71,6 +71,31 @@ let private shifts (p: Prev) =
           for i in ch.Count - 1 .. -1 .. 1 -> Assign(ch.[i], mk (Var ch.[i - 1]))
           yield Assign(ch.[0], mk (Var u)) ]
 
+/// Collections declared with columns (`e(u,v,w) = …`): variable -> column names.
+let mutable private columns: Map<string, string list> = Map.empty
+/// A column in scope (its name in `env`) -> the element variable, the part's index, the number of columns.
+let private parts = Dictionary<string, string * int * int>()
+/// The columns of a block's source: a declared variable, or a filter, sort or slice of one (they keep the elements).
+let rec private columnsOf (env: Map<string, string>) (src: Expr) =
+    match src with
+    | EVar n -> columns.TryFind(defaultArg (env.TryFind n) n)
+    | EIter(IFilter, x, _) | ESort(x, _) | EMatch(_, x, _) | EIndex(x, ERange _) -> columnsOf env x
+    | _ -> None
+/// The environment of a block over src, whose element is env's `_`.
+let private withColumns src (env: Map<string, string>) =
+    let cols = columnsOf env src |> Option.defaultValue []
+    cols |> List.indexed |> List.filter (snd >> (<>) "_")
+    |> List.fold (fun (m: Map<_, _>) (k, c) ->
+        let v = fresh c
+        parts.[v] <- (env.["_"], k, cols.Length)
+        m.Add(c, v)) env
+
+/// A name that is a column in env.
+let private (|Column|_|) (env: Map<string, string>) (e: Expr) =
+    match e with
+    | EVar n -> env.TryFind n |> Option.bind (fun v -> match parts.TryGetValue v with | true, p -> Some p | _ -> None)
+    | _ -> None
+
 /// `env` renames the implicit names `_ @ $` to the variables of the innermost block.
 /// The core node keeps the source position of the AST node, for typer errors.
 let rec private expr (env: Map<string, string>) (e: Expr) : E =
@@ -95,6 +120,7 @@ and private exprAt (env: Map<string, string>) (e: Expr) : E =
         match (ex (EVar b)).k with
         | Var u -> mk (Var(prevVar n u (n.Length - b.Length)))
         | Index({ k = Var u }, i) -> mk (Index(mk (Var(prevVar n u (n.Length - b.Length))), i)) // `_1'` in an iter block
+        | Call("%column", { k = Var u } :: k) -> mk (Call("%column", mk (Var(prevVar n u (n.Length - b.Length))) :: k))
         | _ -> fail line $"'{n}': ' (previous iteration) only follows a variable name"
     | EVar n when n.Length > 1 && n.[0] = '_' && n.[1] = '0' -> fail line $"'{n}' is not a name: block arguments and element parts count from _1"
     | EVar n when n.Length > 1 && n.[0] = '_' && env.ContainsKey "_#" -> // `_1 _2` in an iter block: element parts
@@ -104,6 +130,7 @@ and private exprAt (env: Map<string, string>) (e: Expr) : E =
     | EVar n when n.Length > 1 && n.[0] = '_' && Seq.forall System.Char.IsDigit n.[1..] && env.ContainsKey "_blk" ->
         namesParts.Add(int env.["_blk"]) |> ignore
         mk (Var n)
+    | Column env (el, k, n) -> mk (Call("%column", [ mk (Var el); mk (Int(int64 k)); mk (Int(int64 n)) ]))
     | EVar n -> mk (Var(defaultArg (Map.tryFind n env) n))
     | EArr xs -> mk (Arr(List.map ex xs))
     | ETuple xs -> call "tuple" xs
@@ -118,17 +145,22 @@ and private exprAt (env: Map<string, string>) (e: Expr) : E =
     | ECall(f, _) when f = callMark + "ret" -> fail line "ret: only as a statement of a block, `ret: v` or `cond ? ret: v`"
     | ECall(f, args) when f.StartsWith callMark || f.StartsWith nameMark || f.StartsWith negMark -> // a block param may shadow the function
         let n = f.Substring 1
+        match EVar n with
+        | Column env _ when f.StartsWith nameMark -> ex (EVar n) // `e{f}` with a column f: not the function
+        | Column env _ when f.StartsWith negMark -> call "not" [ EVar n ]
+        | Column env _ -> call f args
+        | _ ->
         call (f.Substring(0, 1) + defaultArg (Map.tryFind n env) n) args
     | ECall(f, args) -> call f args
     | EIndex(x, ERange(a, b)) -> call "slice" [ x; a; b ]
     | EIndex(x, i) -> mk (Index(ex x, ex i))
     | EHas(x, k) -> call "has" [ x; k ]
-    | EIter(kind, src, body) -> iter (ownsI body env) kind (ex src) (fun env' -> block env' body)
+    | EIter(kind, src, body) -> iter (ownsI body env) kind (ex src) (fun env' -> block (withColumns src env') body)
     | ESort(src, body) ->
         // x{(key, @, _)}.sort{_3}: the index breaks ties, so equal keys keep their order; a map sorts its (k,v) pairs
         let keyed =
             iter (ownsI body env) IMap (mk (Call("entries", [ ex src ]))) (fun env' ->
-                let ss = block env' body
+                let ss = block (withColumns src env') body
                 let last = ss |> List.findIndexBack (function Do _ -> true | _ -> false)
                 ss |> List.mapi (fun j s ->
                     match s with
@@ -144,7 +176,7 @@ and private exprAt (env: Map<string, string>) (e: Expr) : E =
                 let x = v e.["_"]
                 [ Do(mk (If(mk (Call("has", [ v seen; x ])), mk (Bool false),
                             mk (Seq([ Assign(seen, mk (Bin("+", v seen, x))) ], mk (Bool true)))))) ])
-        let once = iter (ownsI body env) IMap fresh1 (fun env' -> block env' body)
+        let once = iter (ownsI body env) IMap fresh1 (fun env' -> block (withColumns src env') body)
         mk (Seq([ Assign(seen, mk (Call("set", [ mk (Arr []) ]))) ], once))
     | EIterOp(kind, src, op) ->
         iter env kind (ex src) (fun (env': Map<string, string>) ->
@@ -169,10 +201,11 @@ and private exprAt (env: Map<string, string>) (e: Expr) : E =
                     group |> List.indexed |> List.filter (snd >> (<>) "_")
                     |> List.map (fun (k, p) -> Assign($"{p}'{id}", mk (Index(arg, mk (Int(int64 k)))))))
             |> List.concat
-        let saved = loop
+        let saved, savedColumns = loop, columns
         loop <- None // a block's body is its own: `x'` there needs a loop inside it
         let body = bind @ block env' body
         loop <- saved
+        columns <- savedColumns
         arity.[id] <- arityS body
         mk (Fn(id, body))
     | EMatch(kind, x, arms) ->
@@ -254,6 +287,7 @@ and private stmt1 env (s: Stmt) : S list =
     let assign lv (value: E) =
         match lv with
         | _ when (root lv).IsSome -> fail line $"cannot assign to '{(root lv).Value}': a previous-iteration value is read-only"
+        | EVar n when (match lv with Column env _ -> true | _ -> false) -> fail line $"cannot assign to '{n}': it names a column here"
         | EVar n -> [ Assign(defaultArg (Map.tryFind n env) n, value) ]
         | EIndex(x, i) when plain value -> [ SetIdx(ex x, ex i, value) ]
         | EIndex(x, i) ->
@@ -273,6 +307,10 @@ and private stmt1 env (s: Stmt) : S list =
         loop <- saved
         [ While(c, body @ shifts p @ condInits) ]
     | SAssign([ lv ], [ e ]) -> assign lv (ex e)
+    | SColumns(x, cs, e) ->
+        let s = assign (EVar x) (ex e)
+        columns <- columns.Add(defaultArg (env.TryFind x) x, cs)
+        s
     | SAssign(lvs, [ e ]) ->
         // the typer checks the value has as many parts as there are names
         let t, value = fresh "t", mk (Call("destructure", [ ex e; mk (Int(int64 lvs.Length)) ]))
@@ -502,5 +540,6 @@ let desugar (prog: Stmt list) : S list =
     arity.Clear(); namesParts.Clear()
     prevOf.Clear()
     loop <- None
+    columns <- Map.empty; parts.Clear()
     let core = stmts Map.empty prog
     if debug then debugSS core else core |> inlineRanges |> fuseChains

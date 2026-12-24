@@ -40,12 +40,6 @@ let private wrapIndex x i = EIndex(x, EBin("%", i, EUn("#", x)))
 /// section `{=e}` is a comparison, so it is wrapped in a group, which that write-back does not match.
 let private compared e = match e with EBin("=", EVar "_", _) -> EGroup [ SExpr e ] | e -> e
 
-/// A filter's last statement is its predicate, so `xs[a@_ = b@_]` compares; earlier statements still assign.
-let private predicate (body: Stmt list) =
-    match List.rev body with
-    | SAssign([ lv ], [ e ]) :: rest -> List.rev (SExpr(EBin("=", lv, e)) :: rest)
-    | _ -> body
-
 let private opensBracket (s: string) = s.EndsWith "(" || s.EndsWith "[" || s.EndsWith "{"
 
 /// Directory of the file being parsed, and every file already imported (each is included once).
@@ -72,6 +66,8 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
     let mutable pos = 0
     /// base-case clauses (`f 0 [a, b] = a`) waiting for f's general definition: arity, guard statements, memo on one of them
     let clauses = Dictionary<string, int * Stmt list * bool>()
+    /// names declared with columns, for the hint when one is called
+    let columned = HashSet<string>()
     let peek () = tokens.[pos].tok
     let line () = tokens.[pos].line
     let advance () = pos <- pos + 1
@@ -177,7 +173,13 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                         let c, v = p.Arrow()
                         lastArrow <- Some(out.Count, c, v)
                         SExpr(mark at (ETern(c, EGroup [ SExpr(ECall(callMark + "ret", [ v ])); SExpr(ECall("%void", [])) ], ECall("%void", []))))
-                    else p.Stmt()
+                    else
+                        match p.Stmt() with
+                        // a filter's last statement is its predicate, so `xs[a@_ = b@_ & c]` compares: read it again as an expression
+                        | SAssign([ _ ], [ _ ]) when closer = SYM "]" && Seq.initInfinite (fun k -> tokens.[pos + k].tok) |> Seq.find ((<>) TERM) = closer ->
+                            pos <- at
+                            SExpr(p.Expr())
+                        | s -> s
                 out.Add s
                 // `_ = e` in a map body writes the element
                 unused <-
@@ -193,6 +195,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                         let (ID f) = tokens.[pos - 1].tok in errAt (pos - 1) $"'{f}' is a variable here, not a function"
                     | _ when isSym ":" && (match tokens.[pos - 1].tok with ID _ -> true | _ -> false) ->
                         let (ID f) = tokens.[pos - 1].tok
+                        if columned.Contains f then errAt (pos - 1) $"'{f}' is not a function: {f}(a,b) = … names columns, a function needs a space: {f} (a,b) = …"
                         let hint = didYouMean f (Seq.append fnames builtins)
                         errAt (pos - 1) (if hint <> "" then $"'{f}' is not a function{hint}" else $"'{f}' is not a function: define it with a block, e.g. f = {{_+1}}")
                     | _ -> err ($"expected end of statement, found {found ()}")
@@ -322,6 +325,18 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
             let fn = EBlock(id, ps, body)
             SAssign([ EVar f ], [ wrap fn ])
         | None ->
+        match p.ColumnsAhead() with
+        | Some(x, cols, eq) ->
+            let named = cols |> List.filter ((<>) "_")
+            if List.distinct named <> named then err $"a column name appears twice in '{x}'"
+            pos <- eq + 1
+            if isSym "{" then err $"{x}(a,b) = … names columns of a collection; a function needs a space: {x} (a,b) = …"
+            let rhs = p.Expr()
+            for n in x :: named do
+                if builtins.Contains n && not (fnames.Contains n) then shadowed.Add n |> ignore
+            columned.Add x |> ignore
+            SColumns(x, cols, rhs)
+        | None ->
         match p.AssignAhead() with
         | Some "=" ->
             let lvs = p.LValues()
@@ -373,7 +388,21 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
 
     /// `name param {param} =` starts a function definition: Some(name, params, index of `=`).
     /// A param is a name or `(a, b, …)`, which unpacks a tuple or array argument (`_` skips an element).
-    member p.FnDefAhead() =
+    member p.FnDefAhead() = if p.ColumnsAhead().IsSome then None else p.HeadAhead()
+
+    /// `e(u,v,w) =`, with no space before the `(`, names the columns of e: Some(e, columns, index of `=`).
+    member p.ColumnsAhead() =
+        let t, paren = tokens.[pos], tokens.[min (pos + 1) (tokens.Length - 1)]
+        let modifier = pos > 0 && (match tokens.[pos - 1].tok with ID("memo" | "once" | "lazy") -> true | _ -> false)
+        match t.tok with
+        | ID x when not modifier && paren.tok = SYM "(" && paren.line = t.line && paren.col = t.col + x.Length ->
+            match p.HeadAhead() with
+            | Some(_, [ _ :: _ :: _ as cols ], eq) -> Some(x, cols, eq)
+            | _ -> None
+        | _ -> None
+
+    /// The tokens of a function definition's head, whatever the spacing.
+    member p.HeadAhead() =
         let name j = match tokens.[j].tok with ID n when assignable n -> Some n | _ -> None
         let rec group j acc =
             let name j = if tokens.[j].tok = ID "_" then Some "_" else name j // `_` skips an element
@@ -760,7 +789,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                 // `xs[{ body }]`: map with body, drop results that are zero/empty (`xs[{ >4 => _*2 }]`)
                 | [ SLine l; SExpr(EBlock(_, [], body)) ] when (match List.tryLast body with Some(SExpr(EUn("!b", _))) -> false | _ -> true) ->
                     e <- EIter(IFilter, EIter(IMap, e, [ SLine l; SExpr(ECall("%dropvoid", [ EGroup body ])) ]), [ SLine l; SExpr(EBin("!=", EVar "_", ECall("zero", []))) ])
-                | block -> e <- EIter(IFilter, e, predicate (p.Section block))
+                | block -> e <- EIter(IFilter, e, p.Section block)
             | SYM "/{" -> (advance (); e <- EIter(IFold, e, p.Block "}"))
             | SYM "${" -> (advance (); e <- ESort(e, p.SectionBlock "}"))
             | SYM "%{" -> (advance (); e <- EOnce(e, p.SectionBlock "}"))
