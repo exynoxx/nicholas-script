@@ -189,7 +189,7 @@ Disambiguation: `[` after an expression (spaces allowed: `xs [>0]`) is a filter;
   into arrays), so `xs[<3, >5]{#_}` counts them and `xs[<3, >5]@1` picks one. Destructuring it directly into another
   number of names is a compile error. A chain source fuses and runs once: `xs{f}[<p, >p]`.
   A call takes the commas after its `:`: `xs[f:_,2]` is one test, so write `xs[(f:_,2), >p]`. Commas in an arrow test
-  (`xs[1, 2 => T; F]`) and in an earlier statement `a,b = _; …` keep their meaning, and arrows and buckets don't mix in one filter. A line break
+  (`xs[1, 2 => T; F]`) and in an earlier statement `a,b = _; …` keep their meaning, and an arrow or `ret` before the tests is an error. A line break
   after a comma needs a more indented next line than the statement's.
 - Nested blocks: the innermost block owns `_`, `@`, `$`.
 - **Previous iteration** `x'`: the value of variable `x` one iteration ago in the innermost enclosing loop (a

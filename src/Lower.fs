@@ -119,7 +119,7 @@ let rec iterInto (toSet: bool) (stages: Iter list) (srcTy: Ty) (limit: E option)
         | TSet _ | TQ _ | TPQ _ -> Do(bin "+" (v r) x)
         | _ -> Do(call "push" [ v r; x ])
     let add = addTo r
-    let buckets = match term.kind with IBucket n -> List.init n (fun _ -> Desugar.fresh "b") | _ -> []
+    let results = match term.kind with IBucket n -> List.init n (fun _ -> Desugar.fresh "b") | _ -> [ r ]
     let terminal =
         match term.kind with
         | IMap when count -> [ Do(bodyE term); Assign(r, bin "+" (v r) (i64 1L)) ]
@@ -129,7 +129,7 @@ let rec iterInto (toSet: bool) (stages: Iter list) (srcTy: Ty) (limit: E option)
         | IFilter -> [ when' (bodyE term) [ add (v term.el) ] ]
         | IBucket _ ->
             let which = Desugar.fresh "which"
-            let pick = List.foldBack (fun (j, b) rest -> mk (If(bin "=" (v which) (i64 (int64 j + 1L)), seq [ addTo b (v term.el) ] skip, rest))) (List.indexed buckets) skip
+            let pick = List.foldBack (fun (j, b) rest -> mk (If(bin "=" (v which) (i64 (int64 j + 1L)), seq [ addTo b (v term.el) ] skip, rest))) (List.indexed results) skip
             [ Assign(which, bodyE term); Do pick ]
         | IFold | IScan ->
             let push = if term.kind = IScan then [ Do(call "push" [ v r; call "%own" [ v term.acc ] ]) ] else []
@@ -158,8 +158,7 @@ let rec iterInto (toSet: bool) (stages: Iter list) (srcTy: Ty) (limit: E option)
         @ (if folding then [ Assign(first, mk (Bool true)) ] else [])
         // fed by a sink block, `$` must outlive it: declare it here (its type comes from the block)
         @ (if folding && sink.IsSome then [ Assign(term.acc, call "zero" []) ] else [])
-        @ (buckets |> List.map (fun b -> Assign(b, empty ())))
-        @ (if count then [ Assign(r, skip) ] elif term.kind <> IFold && term.kind <> IEach && buckets.IsEmpty then [ Assign(r, empty ()) ] else [])
+        @ (if count then [ Assign(r, skip) ] elif term.kind <> IFold && term.kind <> IEach then results |> List.map (fun r -> Assign(r, empty ())) else [])
     // `.take:k` on a map/filter chain: stop once k results are in (a negative k keeps the last -k, so it runs to the end)
     let lim = Desugar.fresh "lim"
     let pre = match limit with Some l -> Assign(lim, l) :: pre | None -> pre
@@ -192,7 +191,7 @@ let rec iterInto (toSet: bool) (stages: Iter list) (srcTy: Ty) (limit: E option)
     | IMap | IFilter when count -> seq (pre @ init @ loop) (v r)
     | IMap -> seq (pre @ init @ loop) (limited (v r))
     | IFilter -> seq (pre @ init @ loop) (limited (result r))
-    | IBucket _ -> seq (pre @ init @ loop) (mk (Arr(List.map result buckets)))
+    | IBucket _ -> seq (pre @ init @ loop) (mk (Arr(List.map result results)))
     | IFold -> seq (pre @ init @ loop @ emptyFold) (v term.acc)
     | IScan -> seq (pre @ init @ loop @ emptyFold) (v r)
     | IEach -> seq (pre @ init @ loop) skip

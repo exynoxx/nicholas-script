@@ -40,6 +40,14 @@ let private wrapIndex x i = EIndex(x, EBin("%", i, EUn("#", x)))
 /// section `{=e}` is a comparison, so it is wrapped in a group, which that write-back does not match.
 let private compared e = match e with EBin("=", EVar "_", _) -> EGroup [ SExpr e ] | e -> e
 
+/// Does statement s leave its block early: an arrow, `ret`, `cond ? ret: v`?
+let rec private leaves (s: Stmt) =
+    match s with
+    | SExpr(EVar "ret") -> true
+    | SExpr(ECall(f, _)) -> f = callMark + "ret"
+    | SExpr(ETern(_, EGroup(s :: _), ECall("%void", []))) -> leaves s
+    | _ -> false
+
 let private opensBracket (s: string) = s.EndsWith "(" || s.EndsWith "[" || s.EndsWith "{"
 
 /// Directory of the file being parsed, and every file already imported (each is included once).
@@ -177,7 +185,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                          && (match p.AssignAhead() with Some "=" -> true | None | Some ":=" -> p.Ahead(SYM ",") | _ -> false) then
                         match p.Conditions() with
                         | [ e ] -> SExpr e // no comma, or one inside a call: `xs[f:_,1]`
-                        | _ when lastArrow.IsSome -> errAt at "arrows and buckets don't mix in one filter"
+                        | _ when Seq.exists leaves out -> errAt at "no arrow or ret before a filter's buckets: write the condition as a test, e.g. xs[_<0, >9, _]"
                         | tests when tests |> List.take (tests.Length - 1) |> List.contains (EVar "_") -> errAt at "the bucket `_` takes every element left, so it must be the last one"
                         | tests -> SExpr(ECall("%buckets", tests))
                     else p.Stmt()
@@ -596,7 +604,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         | Some(j, 1) -> (match tok j with SYM op when op = ":=" || compounds.Contains op -> Some op | _ -> None)
         | _ -> None
 
-    member p.LValues() : Expr list =
+    member p.LValues() =
         let one () =
             match peek () with
             // any name may be (re)defined, so user functions can shadow built-ins; implicit names never
