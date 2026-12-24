@@ -23,3 +23,6 @@ T
 [2,4]
 ["small","mid","big"]
 ("lt","ge",1,7)
+(2,7)
+[5]
+("ababab","abab1")

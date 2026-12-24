@@ -82,10 +82,11 @@ operators spaced alike the table applies, so `a+b*c` = `a + b * c` = `a+(b*c)`. 
 - Not affected: prefix `-` `#`, postfix forms (`xs [>0]`), `=` as assignment, `? :` (always looser than any binary operator).
 - An arrow's or match arm's leading comparison (§5) is a comparison with `_` written in front: `>2 & _<5 => v` tests `_>2 & _<5`.
   So `>a + 1` is `(_>a) + 1`; write `>a+1`.
-- `!` always takes a whole comparison: `!a = b` = `!a=b` = `!(a=b)`; `!a&b` = `(!a)&b`.
+- `!` takes a whole comparison: `!a = b` = `!a=b` = `!(a=b)`; `!a&b` = `(!a)&b`. Only the end of an unspaced call stops it: `f:!a = b` = `(f:!a) = b`.
+- `x := e` takes a whole expression as e. A base case's guard takes its whole operand: `f n<a + 1 = …` compares with `a+1`.
 - A call `f:args` (also `x.f:args`) with no whitespace around its `:` takes unspaced arguments, and any spaced operator, `in`,
   `??`, `?` or `?[` ends it: `fib:n-1 + fib:n-2` is `(fib:(n-1)) + (fib:(n-2))`, `odd:x ? a : b` tests `odd:x`. `f: a + b` takes everything.
-  Commas continue it either way, spaced or not: `max:a, b + 1` is `(max:a,b) + 1`. So `println:a + b` is an error (println gives no value): write `println: a + b`.
+  Commas continue it either way, spaced or not: `max:a, b + 1` is `(max:a,b) + 1`. An index may be one: `out@key:x += 1` assigns `out@(key:x)`. So `println:a + b` is an error (println gives no value): write `println: a + b`.
 - `..` always stays at level 0, and only unspaced operators belong to its end: `0..n-1` is `0..(n-1)`, `0..n - 1` is `(0..n) - 1`.
 
 | Level | Ops | Assoc |

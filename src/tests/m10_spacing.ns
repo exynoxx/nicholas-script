@@ -38,3 +38,12 @@ g n = "ge"
 h n < 2=n
 h n = 7
 println: ((g:4), (g:5), (h:1), h:2)
+h3 n < 2 + 1=n                 # a guard's operand is whole, however it is spaced
+h3 n<a + 1 = n
+h3 n = 7
+println: ((h3:2), h3:3)
+# the end of a slice is unspaced on the left of = too
+println: [5][xs@0..1 + 1 = [2]]
+# a string pattern's conversion
+"{p **a+1} {q**a+1}" = "ab ab"
+println: (p, q)

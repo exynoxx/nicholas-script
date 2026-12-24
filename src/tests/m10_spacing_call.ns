@@ -21,3 +21,16 @@ println: sum:xs {+1} + 1
 apply f x = f:x + 1            # a call through a parameter
 println: apply:sq, 3
 println: "{sq:3 + 1}"
+# ! stays inside an unspaced call too
+z = 0
+not1 x = x ? 1 : 0
+println: not1:!z + 1           # (not1:!z) + 1
+println: !z + 1 = 0             # outside one it takes the whole comparison
+# := takes a whole expression
+println: sq:w := 4 + 1
+println: w
+# an index may be an unspaced call: the assignment ends it
+out = [0]**5
+[1,2]{out@sq:_ = _; out@sq:_ += 10}
+out@max:0, 3 = 7
+println: out

@@ -56,8 +56,8 @@ let lex (src: string) (startLine: int) (startCol: int) : Token list =
     let add t =
         let gap =
             match last () with
-            | TERM | SYM "," -> false
-            | SYM s when s.EndsWith "(" || s.EndsWith "[" || s.EndsWith "{" -> false
+            | TERM -> false
+            | SYM s when s = "," || s.EndsWith "(" || s.EndsWith "[" || s.EndsWith "{" -> false
             | _ -> tokGap
         if sectionPending then
             sectionPending <- false

@@ -69,22 +69,18 @@ type private Pat =
     | PGuard of string * string * int * int // `n<2`, `p in seen`: name, operator, operand's first token and end
 
 /// Precedence levels of the binary operators, loosest first (SPEC §3). `!` sits between logic and comparisons.
-module private Level =
-    let [<Literal>] Not = 5
-    let [<Literal>] Compare = 6
-    let [<Literal>] Shift = 7
-
+let [<Literal>] private Comparison = 5
 let private level (t: Tok) =
     match t with
     | SYM "??" -> 1
     | SYM "|" -> 2
     | SYM "^" -> 3
     | SYM "&" -> 4
-    | SYM("=" | "!=" | "<" | ">" | "<=" | ">=") | ID "in" -> Level.Compare
-    | SYM("<<" | ">>" | ">>>") -> Level.Shift
-    | SYM("+" | "-" | "++") -> 8
-    | SYM("*" | "**" | "/" | "%") -> 9
-    | SYM "^^" -> 10
+    | SYM("=" | "!=" | "<" | ">" | "<=" | ">=") | ID "in" -> Comparison
+    | SYM("<<" | ">>" | ">>>") -> 6
+    | SYM("+" | "-" | "++") -> 7
+    | SYM("*" | "**" | "/" | "%") -> 8
+    | SYM "^^" -> 9
     | _ -> 0
 
 /// Spacing is precedence: this much is added to the level of an operator without whitespace around it, so it binds
@@ -234,7 +230,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
     member p.Arrow() : Expr * Expr =
         let test () =
             match peek () with
-            | t when level t = Level.Compare -> p.Climb(EVar "_", 0, 0)
+            | t when level t = Comparison -> p.Climb(EVar "_", 0, 0)
             | _ ->
                 match p.Expr() with
                 | EInt _ | EFloat _ | EStr _ | EUn("-", (EInt _ | EFloat _)) as lit -> EBin("=", EVar "_", lit)
@@ -359,7 +355,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                     nextId.Value <- nextId.Value + 1
                     let id = nextId.Value
                     [ EBlock(id, [], [ SExpr(p.MatchFilter(EVar "_")) ]) ]
-                | _ -> p.ExprList()
+                | _ -> p.ExprList 0
             match lvs, rhs with
             | [ EVar f ], [ ECall(g, _) ] when g.StartsWith negMark -> fnames.Add f |> ignore // g = !ws
             | [ EVar f ], [ EBlock _ ] -> fnames.Add f |> ignore // g = !{..}
@@ -509,13 +505,10 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         // guards may use any of the clause's names (`f a b<a = …`): they run in a hidden function of them, after the shape tests
         let guardTest =
             guards |> Seq.map (fun (n, op, s, e) ->
-                let back = pos
-                pos <- s - 1
-                let power = p.Power()
-                advance ()
-                let rhs = p.Binary(power + 1, Level.Shift)
-                if pos <> e then errAt pos "a guard in a base case compares a parameter with a simple operand: n<2, i>=#xs, p in seen"
-                pos <- back
+                if tokens.[e].tok = SYM "f[" then errAt e "a guard in a base case compares a parameter with a simple operand: n<2, i>=#xs, p in seen"
+                // ClauseAhead found where the operand ends, so spacing can't: `n<a + 1 = …` compares with a+1
+                let operand = Array.append tokens.[s .. e - 1] [| { tokens.[e] with tok = TERM }; { tokens.[e] with tok = EOF } |]
+                let rhs = Parser(operand, fnames, shadowed, params, stdAliases, nextId, imports).Expr()
                 if op = "in" then EHas(rhs, EVar n) else EBin(op, EVar n, rhs))
             |> Seq.toList
         let body = if accept "{" then p.Block "}" else [ SLine(line ()); SExpr(p.Expr()) ]
@@ -583,14 +576,21 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                     j <- j + 1
                 j
             | _ -> j + 1
-        // an index operand: prefixes, a Base (a `f:` call there swallows any `=`), maybe `..` and a range end
+        // past the arguments of an unspaced call: up to what ends it (see Args)
+        let rec args j =
+            match tok j with
+            | TERM | EOF | SYM(")" | "]" | "}" | "?" | "?[" | "=>" | ":=") -> j
+            | SYM s when compounds.Contains s -> j
+            | t when level t > 0 && spaced j -> j
+            | _ -> args (skip j)
+        // an index operand: prefixes, a Base (a spaced `f: ` call there swallows any `=`), maybe `..` and a range end
         let rec atom j =
             match tok j with
             | SYM("-" | "#") -> atom (j + 1)
-            | ID _ when tok (j + 1) = SYM ":" -> None
+            | ID f when tok (j + 1) = SYM ":" -> if isFunc f && not (spaced (j + 1)) then Some(args (j + 2)) else None
             | _ -> Some(skip j)
         let rec rangeEnd j =
-            atom j |> Option.bind (fun j -> match tok j with SYM("+" | "-" | "*" | "**" | "/" | "%") -> rangeEnd (j + 1) | _ -> Some j)
+            atom j |> Option.bind (fun j -> match tok j with SYM("+" | "-" | "*" | "**" | "/" | "%") when not (spaced j) -> rangeEnd (j + 1) | _ -> Some j)
         let operand j = atom j |> Option.bind (fun j -> if tok j = SYM ".." then rangeEnd (j + 1) else Some j)
         let rec indices j = if tok j = SYM "@" || tok j = SYM "@%" then operand (j + 1) |> Option.bind indices else Some j
         let rec lvs j n =
@@ -628,16 +628,14 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         if paren then expect ")"
         List.ofSeq rest
 
-    member p.ExprList() = p.ListOf 0
-
     /// A call's arguments, from its `:`. `f: a + b` takes everything; `f:a + b` only unspaced operators, so ` +` ends
     /// the call. Commas always continue it, however they are spaced.
     member p.Args() =
         let min = if spaced pos then 0 else unspaced
         advance ()
-        p.ListOf min
+        p.ExprList min
 
-    member p.ListOf(min: int) =
+    member p.ExprList(min: int) =
         let items = ResizeArray [ p.ExprFrom min ]
         while accept "," do items.Add(p.ExprFrom min)
         List.ofSeq items
@@ -650,10 +648,10 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         if p.AssignAhead() = Some ":=" then
             let lv = p.LValues().Head
             advance ()
-            let e = p.ExprFrom min
+            let e = p.Expr()
             EGroup [ SAssign([ lv ], [ e ]); SExpr lv ]
         else
-        let c = p.Binary(min, 0)
+        let c = p.Binary(min, min)
         let j = pos
         if min > 0 && spaced pos then c
         elif accept "?" then
@@ -669,7 +667,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
     member p.MatchFilter(subject: Expr) : Expr =
         let test () =
             match peek () with
-            | t when level t = Level.Compare -> p.Climb(EVar "_", 0, 0)
+            | t when level t = Comparison -> p.Climb(EVar "_", 0, 0)
             | _ ->
                 // an arm that mentions `_` (outside a nested block) is a condition on the element: `_%2=0 => …`
                 let start = pos
@@ -726,19 +724,19 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         | l when spaced pos -> l
         | l -> l + unspaced
 
-    /// Operands joined by binary operators that bind at least as tightly as `min` and whose level is at least `loosest`.
-    member p.Binary(min: int, loosest: int) : Expr =
-        let left = if isSym "!" && min % unspaced <= Level.Not then p.Not() else p.Prefix()
-        p.Climb(left, min, loosest)
+    /// Operands joined by binary operators that bind at least as tightly as `min`. `floor` is the `min` of the whole
+    /// expression: 0, or `unspaced` in the arguments of an unspaced call, which no spaced operator is part of.
+    member p.Binary(min: int, floor: int) : Expr =
+        p.Climb((if isSym "!" && min % unspaced <= Comparison then p.Not floor else p.Prefix()), min, floor)
 
     /// Precedence climbing: the rest of `p.Binary` once its first operand is known.
-    member p.Climb(left: Expr, min: int, loosest: int) : Expr =
+    member p.Climb(left: Expr, min: int, floor: int) : Expr =
         let mutable e = left
         let mutable power = p.Power()
-        while power > 0 && power >= min && power % unspaced >= loosest do
+        while power > 0 && power >= min do
             let j, op = pos, peek ()
             advance ()
-            let right = p.Binary((if op = SYM "^^" then power else power + 1), 0)
+            let right = p.Binary((if op = SYM "^^" then power else power + 1), floor)
             e <-
                 match op with
                 | SYM op ->
@@ -748,7 +746,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                     if section then compared e else e
                 | _ -> EHas(right, e) // `x in xs` is `xs @? x`
             let next = p.Power()
-            if next = power && level op = Level.Compare then
+            if next = power && level op = Comparison then
                 let name t = match t with SYM s | ID s -> s | _ -> ""
                 let op, op2 = name op, name (peek ())
                 err $"comparisons don't chain: write a {op} b & b {op2} c, or (a {op} b) {op2} c"
@@ -757,11 +755,17 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
 
     /// `!` takes a whole comparison whatever the spacing: `!a = b` is `!(a = b)`, but `!a&b` is `(!a)&b`.
     /// `!f` of a function is the negated function `{!f:_}`; `!{..}` negates the block's value.
-    member p.Not() =
+    member p.Not(floor: int) =
         let j = pos
         expect "!"
         let l = line ()
-        match p.Binary(0, Level.Compare) with
+        let operand =
+            if isSym "!" then p.Not floor
+            else
+                let e = p.Binary(unspaced + Comparison, floor)
+                // unspaced logic ends it; a spaced comparison or arithmetic goes on
+                if p.Power() < unspaced then p.Climb(e, max floor Comparison, floor) else e
+        match operand with
         | EVar f when isSection f ->
             nextId.Value <- nextId.Value + 1
             ECall(negMark + f, [ EBlock(nextId.Value, [], [ SLine l; SExpr(EUn("!", markCall nameMark f [ EVar "_" ])) ]) ])
@@ -925,7 +929,7 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                     expect "]"
                     EArr(List.ofSeq items)
         | SYM("%[" | "Q[" | "PQ[" | "BT[" as s) ->
-            let items = if isSym "]" then [] else p.ExprList()
+            let items = if isSym "]" then [] else p.ExprList 0
             expect "]"
             ECollLit((if s = "%[" then "set" else s.TrimEnd '['), items)
         | SYM "?{" -> errAt at "`?{ }` is gone: write arrows in a block or group, e.g. `(x<0 => -1; x=0 => 0; 1)`, `xs{ >9 => \"big\"; \"small\" }`, `f = { 0 => \"zero\"; \"other\" }`"
@@ -973,9 +977,9 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                     else
                         nextId.Value <- nextId.Value + 1
                         let tmp = $"piece'{nextId.Value}"
-                        let rest = rest.TrimStart()
+                        let gap, rest = System.Char.IsWhiteSpace rest.[0], rest.TrimStart()
                         let rest = if rest.StartsWith ":" then "." + rest.Substring 1 else rest // `{n:int}` = `piece.int`
-                        let toks = { tok = ID tmp; line = l; col = c; gap = false } :: Lexer.lex rest l (c + off)
+                        let toks = { tok = ID tmp; line = l; col = c; gap = false } :: (match Lexer.lex rest l (c + off) with t :: ts -> { t with gap = gap } :: ts | [] -> [])
                         let e = Parser(Array.ofList toks, fnames, shadowed, params, stdAliases, nextId, imports).InterpExpr()
                         fun piece -> EGroup [ SAssign([ EVar tmp ], [ piece ]); SExpr e ]
                 holes.Add((name, conv))
