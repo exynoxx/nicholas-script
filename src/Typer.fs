@@ -375,6 +375,11 @@ and private typeAt (e: E) : E =
             | None when name = "true" || name = "false" -> err ($"undefined variable '{name}': booleans are T and F")
             | None ->
                 let rec names (f: Frame) = Seq.append f.vars.Keys (match f.parent with Some p -> names p | None -> Seq.empty)
+                match Desugar.columnHeads.TryGetValue name with
+                | true, head ->
+                    let e = head.Substring(0, head.IndexOf '(')
+                    err $"undefined variable '{name}': as a column of {head} it is only known in a block written directly over '{e}' (to define a function, put a space before the parameters: {e} {head.Substring e.Length} = …)"
+                | _ -> ()
                 err ($"undefined variable '{name}'" + didYouMean name (names cur))
         | Arr [] ->
             let h = newHole ()

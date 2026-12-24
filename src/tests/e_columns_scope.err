@@ -1,3 +1,3 @@
-2:15: error: undefined variable 'u'
+2:15: error: undefined variable 'u': as a column of e(u,v) it is only known in a block written directly over 'e' (to define a function, put a space before the parameters: e (u,v) = …)
 2 | println: e{v}{u}
   |               ^

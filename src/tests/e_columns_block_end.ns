@@ -1,0 +1,3 @@
+e = [(0,1)]
+[1]{e(u,v) = e; println: e{u}}
+println: e{u}

@@ -18,8 +18,8 @@ e = e[w>1]
 println: e{w}                           # they belong to the name e
 f x = e[u=x]{w}
 println: f:0
-g u = e[v>u]{w}
-println: g:1                            # u is the column here, not the parameter
+g u = e[v>1]{w}                         # a parameter named like a column is fine while the block doesn't use it
+println: g:1
 h e = { e(a,_,c) = e; e{a+c} }          # naming a parameter's columns
 println: h:e
 max(min,i) = [(3,4),(1,2)]              # any names

@@ -173,13 +173,9 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
                         let c, v = p.Arrow()
                         lastArrow <- Some(out.Count, c, v)
                         SExpr(mark at (ETern(c, EGroup [ SExpr(ECall(callMark + "ret", [ v ])); SExpr(ECall("%void", [])) ], ECall("%void", []))))
-                    else
-                        match p.Stmt() with
-                        // a filter's last statement is its predicate, so `xs[a@_ = b@_ & c]` compares: read it again as an expression
-                        | SAssign([ _ ], [ _ ]) when closer = SYM "]" && Seq.initInfinite (fun k -> tokens.[pos + k].tok) |> Seq.find ((<>) TERM) = closer ->
-                            pos <- at
-                            SExpr(p.Expr())
-                        | s -> s
+                    // a filter's last statement is its predicate, so `xs[a@_ = b@_ & c]` compares; earlier statements still assign
+                    elif closer = SYM "]" && p.AssignAhead() = Some "=" && p.LastBefore closer then SExpr(p.Expr())
+                    else p.Stmt()
                 out.Add s
                 // `_ = e` in a map body writes the element
                 unused <-
@@ -931,20 +927,25 @@ type private Parser(tokens: Token[], fnames: HashSet<string>, shadowed: HashSet<
         | SYM("&" | "|" as s) when at > 0 && tokens.[at - 1].tok = SYM s -> errAt (at - 1) $"'{s}{s}' is not an operator: write {s}"
         | t -> errAt at ($"expected an expression, found {describeTok t}")
 
-    /// Does `target` occur at this bracket's top level before the statement (or the bracket) ends?
-    member p.Ahead(target: Tok) =
-        let mutable j, depth = pos, 0
-        let mutable found, fin = false, false
-        while not fin do
+    /// The first token at this bracket's top level that is `target` or ends the statement (a TERM, the bracket's closer, EOF).
+    member p.Scan(target: Tok option) =
+        let rec go j depth =
             match tokens.[j].tok with
-            | t when depth = 0 && t = target -> (found <- true; fin <- true)
-            | TERM when depth = 0 -> fin <- true
-            | EOF -> fin <- true
-            | SYM s when opensBracket s -> depth <- depth + 1
-            | SYM(")" | "]" | "}") -> (depth <- depth - 1; if depth < 0 then fin <- true)
-            | _ -> ()
-            j <- j + 1
-        found
+            | EOF -> j
+            | t when depth = 0 && (t = TERM || Some t = target) -> j
+            | SYM s when opensBracket s -> go (j + 1) (depth + 1)
+            | SYM(")" | "]" | "}") -> if depth = 0 then j else go (j + 1) (depth - 1)
+            | _ -> go (j + 1) depth
+        go pos 0
+
+    /// Does `target` occur at this bracket's top level before the statement (or the bracket) ends?
+    member p.Ahead(target: Tok) = tokens.[p.Scan(Some target)].tok = target
+
+    /// Is the statement starting here the last one before `closer`?
+    member p.LastBefore(closer: Tok) =
+        let mutable j = p.Scan None
+        while tokens.[j].tok = TERM do j <- j + 1
+        tokens.[j].tok = closer
 
     /// After `(`: a `;` or an arrow at this paren's top level makes it a statement group `(s1; s2; value)`, `(c => a; b)`.
     member p.GroupAhead() = p.Ahead TERM || p.Ahead(SYM "=>")

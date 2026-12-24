@@ -313,10 +313,11 @@ e[v=1]${w}{"{u}->{v}"}     # ["2->1","0->1"]
   and `u'` is the previous element's u.
 - A filter `e[…]`, `e ?[…]`, a sort `e${…}` and a slice `e@a..b` keep the elements, so the next block sees the names too. A map
   ends them, as does any function (`e.rev{u}`, `e.sortby:{u}`), a `?[ ]` arm, and another variable (`f = e`): name them again, `f(u,v,w) = e`.
-- The names belong to the variable e, from the declaration on, in the order of the source text: they stay after `e = …`
-  and `e ++= …`, and a new `e(a,b,c) = …` replaces them. Declared inside a function they end with it, and a
-  parameter can be named the same way: `f e = { e(u,v) = e; e{u} }`.
-- Inside the block a column hides a variable, parameter or function section of the same name, and can't be assigned
+- The names belong to the variable e, from the declaration to the end of the enclosing block, in the order of the source
+  text: they stay after `e = …` and `e ++= …`, and a new `e(a,b,c) = …` replaces them. A parameter can be named the
+  same way: `f e = { e(u,v) = e; e{u} }`.
+- Inside the block a column hides a variable or function section of the same name, but using a name that is both a
+  column and a parameter in scope is a compile error (`g u = e[v>u]`: rename one). A column can't be assigned
   (`e{u = 1}` is an error; `e{(u = 1)}` compares). In a nested block the outer element's names stay visible (unlike
   `_1`), unless the inner block's own columns have the same names: `e{p = v; e[u=p]{w}}`.
 - The number of names must match the size of the tuples (a compile error where a name is used); array elements are

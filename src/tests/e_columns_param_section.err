@@ -1,0 +1,2 @@
+2: error: 'u' is both a column and a parameter here: rename one of them
+2 | g u = e{u}
