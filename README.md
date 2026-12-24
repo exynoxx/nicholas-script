@@ -332,13 +332,45 @@ mean xs = {
 println:mean:[2,4,9]        # => 5
 
 # The last expression in a block is its value. Blocks may recurse.
-fib = {_<2 ? _ : (fib:_-1)+(fib:_-2)}
+fib = {_<2 ? _ : fib:_-1 + fib:_-2}
 println:fib:20              # => 6765
 
 # Base cases come first; a parameter may carry a guard (< > <= >= != in).
 fb n<2 = n
 fb n = fb:n-1 + fb:n-2
 println:fb:20               # => 6765
+
+# A base case can also be a literal, or take a tuple, an array or a string apart.
+# They are tried in order, and the definition comes last.
+fact 0 = 1
+fact n = n * fact:n-1
+println:fact:10             # => 3628800
+area ("square", a) = a*a
+area ("circle", r) = 3*r*r
+area (_, x) = x
+println:area:("square",5)   # => 25
+total [] = 0
+total [a] = a
+total xs = xs@0 + total:xs@1..
+println:total:[1,2,3]       # => 6
+step "noop" = 0
+step "addx {n:int}" = n     # {n:int} is a hole, converted to int
+step s = -1
+println:["noop","addx 7","?"]{step}      # => [0,7,-1]
+
+# memo caches the results: each n is computed once, so this is instant.
+memo mfib n<2 = n
+mfib n = mfib:n-1 + mfib:n-2
+println:mfib:90             # => 2880067194370816120
+
+# once runs the body one time per argument; a repeated call does nothing and gives
+# the type's zero. That makes a graph search without a visited set.
+net = [[1,2],[3],[3],[0]]
+once reach n = 1 + net@n{reach}.sum
+println:reach:0             # => 4      nodes reachable from 0, despite the cycle
+
+# x%{...} is the same idea as a map: elements seen before are skipped.
+println:[3,1,3,2,1]%{*10}   # => [30,10,20]
 
 # Blocks capture variables by reference.
 s = 0
