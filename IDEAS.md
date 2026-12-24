@@ -39,6 +39,13 @@ Stars rate how new the idea is; cost is the rough implementation effort.
 | 14 | `memo` → DP table | bounded int args → flat array, filled bottom-up when the recursion has a clear order | ★★ | medium–high |
 | 15 | Grid helpers | reduced to `nb4`/`nb8` on tuples (no grid type) | ★ | — |
 | 16 | Goal-directed evaluation | Icon/Verse-style backtracking over ranges, compiled to loops | ★★★ | high |
+| 17 | Assign to a filter | `xs[<0] = 0`, `xs[>9] -= 10`: writes back to the matching elements | ★★ | low–medium |
+| 18 | Spacing is precedence | `a+b * c` = `(a+b)*c`; `fib:n-1 + fib:n-2`; needs a formatter to migrate old code | ★★★ | medium |
+| 19 | Unknowns | an undefined letter ranges over what it indexes: `x@i = y@i` where two arrays agree, `x@i > x@(i+1)` every drop, `m@k > 3` keys with a value over 3, `n@(w@i) += 1` word count; several unknowns would cover 5 | ★★★ | medium for one, high for several |
+| 20 | Columns | `e(u,v,w) = [(0,1,4),…]` names the tuple parts in every block over `e`: `e[u=0]{w}/+`; compile time only | ★★ | medium |
+| 21 | Gap operators | an operator alone in a block goes between neighbours: `xs{<}.all` sorted, `xs{=}.any`, `xs{,}` pairs | ★★ | low |
+| 22 | Runs | `xs[<]` cuts an array wherever neighbours fail the comparison: `[1,3,5,2,4][<]` → `[[1,3,5],[2,4]]`, `xs[<]{#_}/>` longest rising streak; partner to 21; looks like `xs/<` (min) | ★★ | low |
+| 23 | Buckets | several tests in one filter, each element goes to the first it passes: `lo,eq,hi = xs[<p, =p, >p]`; one pass | ★★ | medium |
 
 ### Replacing `cond ~{ body }`
 
