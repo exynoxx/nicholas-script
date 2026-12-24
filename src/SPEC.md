@@ -225,6 +225,37 @@ Disambiguation: `[` after an expression (spaces allowed: `xs [>0]`) is a filter;
 - `_1`, `_2`, … for multi-argument blocks. Inside a map/filter/fold/scan block they destructure the element instead (`_1` = `_@0`): `xs.pairwise{_2-_1}`, `(zip:a,b){_1*_2}`. The same holds for a stdlib block argument that gets one tuple (`sortby minkey maxkey find bsearch groupby`): `ps.sortby:{_2}` sorts pairs by their second member, `f a b = …` passed there takes the members as a and b; `_` is still the whole tuple.
 - Last expression in a block is its value.
 
+### Unknowns: `x@i > 3`
+A one-letter name without a value, used in an index inside a test, is an **unknown**: it ranges over what it indexes, and the
+test gives the array of indexes (keys of a map) where it holds. `x@i > 3` is `0..#x[x@_ > 3]`, `m@k > 3` is `m.keys[m@_ > 3]`.
+```
+x = [3,5,4,4,1,6]; y = [3,2,4,4,9]; m = ["a"->1, "b"->5]; g = [[1,2,3],[4,5,6]]
+println: x@i = y@i                       # [0,2,3]   where two arrays agree (up to the shorter one)
+println: x@i > x@(i+1)                   # [1,3]     every drop
+println: m@k > 3                         # ["b"]     keys with a value over 3
+println: x@i in y & i > 0                # [2,3]     i itself is a number
+println: g@i@0 > 3                       # [1]       rows by column 0; g@0@i: columns of row 0; g@i@i: the diagonal
+(x@i > 3){x@_}                           # an ordinary array: #(…) (…)@0 (…){…} fuse and stop early like any filter
+x@i > 9 ? "some" : "none"                # as a condition: is there any?
+```
+- A **test** is a comparison, `in`, `!`, or `& | ^` with a test on some side. The query is the largest test around the letter
+  and has one unknown. A test inside a value (`#(y@k > 8) = 1`) or a block is a query of its own, with its own letter: the
+  enclosing query's letter has a value there, so `x@i > 2 & #(y@k > 8) = 1` needs two letters.
+  The right side of `|=`, `&=`, `^=` is a query by itself: `ok |= x@i > 3` sets ok if there is any.
+- The letter ranges over the collection it indexes as is (`x@i`), else over the first one it helps index (`x@(i+1)`): an array,
+  a string or a map. The collections are computed once, before the first test (so no condition of the query can guard them).
+- **Out of range**: an i for which some index of the query that depends on it is outside `0..#x`, or a missing key, is
+  skipped for the whole query; so is a row too short for `g@i@0`. In `a & b`, a is tested before b's indexes are computed:
+  `i > 0 & x@(6/i) = 4` never divides by 0 (only the query's outermost `&`s guard: under `|`, `!` or a ternary every index is computed first). An index that depends on i doesn't count from the end when negative, so `x@i > x@(i-1)` never compares with the last element; and
+  `i = 0 | x@(i-1) < x@i` never gives 0.
+- `!` negates the test: `!(x@i > 9)` gives where x is not over 9. "None is over 9" is `#(x@i > 9) = 0`.
+- **A letter with a value is a variable**, including one left by an earlier block (`xs{k = _; …}`), and a letter alone in a test
+  (`k > 3`) indexes nothing: an error. In a map, filter, fold… block `i` is the block's index (above): use another letter there, `g{_@k > 2}`.
+- A test in a block is its own query: `#x[_ = x@k]` counts all of x, as every `_` is somewhere in x. With k ranging outside the
+  block, `x@k > 0 & #x[_ = x@k] > 1` gives the positions of duplicates.
+- Not queries: an assignment (`x@i = y@i` at the start of a statement, `:=`, `+=`), a value without a test (`x@i * y@i`),
+  slices (`s@i..i+2`). An undefined letter there is an error.
+
 ### Array concat / append
 `a++b` concatenates two arrays (`b` may also be a set, Q or PQ); `a++x` appends an element (converted to the element type). On a set, Q or PQ, `s++xs` adds every element of a collection `xs` and `s++x` adds one, so `q ++= [a,b]` enqueues both. Arrays compare lexicographically with `= != < > <= >=` and return bool (comparisons do not broadcast).
 

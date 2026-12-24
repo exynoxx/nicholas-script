@@ -42,7 +42,7 @@ Stars rate how new the idea is; cost is the rough implementation effort.
 | 16 | Goal-directed evaluation | Icon/Verse-style backtracking over ranges, compiled to loops | ★★★ | high |
 | 17 | Assign to a filter | `xs[<0] = 0`, `xs[>9] -= 10`: writes back to the matching elements | ★★ | low–medium |
 | 18 | Spacing is precedence | `a+b * c` = `(a+b)*c`; `fib:n-1 + fib:n-2`; **done** (SPEC §3), also ends an unspaced call: `f:a + b` = `(f:a) + b`; no formatter needed (0 of 303 programs changed by the operators, 16 by the calls, 15 of those a compile error) | ★★★ | medium |
-| 19 | Unknowns | an undefined letter ranges over what it indexes: `x@i = y@i` where two arrays agree, `x@i > x@(i+1)` every drop, `m@k > 3` keys with a value over 3, `n@(w@i) += 1` word count; several unknowns would cover 5 | ★★★ | medium for one, high for several |
+| 19 | Unknowns | **done** for one unknown in a query (SPEC §3 Unknowns): `x@i = y@i` where two arrays agree, `x@i > x@(i+1)` every drop, `m@k > 3` keys with a value over 3. Not done: assignments (`n@(w@i) += 1` word count), slices, several unknowns (would cover 5) | ★★★ | medium for one, high for several |
 | 20 | Columns | `e(u,v,w) = [(0,1,4),…]` names the tuple parts in every block over `e`: `e[u=0]{w}/+`; compile time only. **Done**, see SPEC "Columns" | ★★ | medium |
 | 21 | Gap operators | an operator alone in a block goes between neighbours: `xs{<}.all` sorted, `xs{=}.any`, `xs{,}` pairs | ★★ | low |
 | 22 | Runs | `xs[<]` cuts an array wherever neighbours fail the comparison: `[1,3,5,2,4][<]` → `[[1,3,5],[2,4]]`, `xs[<]{#_}/>` longest rising streak; partner to 21; looks like `xs/<` (min) | ★★ | low |

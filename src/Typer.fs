@@ -142,6 +142,9 @@ let private lookup (name: string) =
         Some u
     | None -> None
 
+/// Has `name` no variable here (so a letter may be an unknown, see Unknowns.fs)?
+let private undefined name = (lookup name).IsNone && not (Desugar.columnDecls.ContainsKey name)
+
 /// `f:args` with f a `lazy` function: Some(block id, f, args).
 let private lazyCall (e: E) =
     match e.k with
@@ -155,10 +158,12 @@ let private lazyCall (e: E) =
 /// `f:args` with f a generator stdlib function (`//@ f (…) *T`, see Stdlib.fs) and no user function: Some(f, args).
 let private genCall (e: E) =
     match e.k with
+    | Call("%gen", { k = Str f } :: args) when Stdlib.overloads f |> List.exists (fun sg -> Stdlib.isGen sg && Stdlib.arity sg = args.Length) -> Some(f, args)
     | Call(name, args) when not (name.StartsWith negMark) -> // `?f`: a bare name, a call when no variable has it
         let f = if name.StartsWith callMark || name.StartsWith nameMark then name.Substring 1 else name
         let sigs = Stdlib.overloads f
-        if (name = f || (lookup f).IsNone)
+        let free = match lookup f with Some u -> name = f && not (resolve varTy.[u]).IsTFn | None -> true // `.f` passes a variable f by
+        if free
            && not (sigs |> List.exists (fun sg -> not (Stdlib.isGen sg) && sg.parms.Length = args.Length))
            && sigs |> List.exists (fun sg -> Stdlib.isGen sg && Stdlib.arity sg = args.Length) then Some(f, args)
         else None
@@ -353,7 +358,25 @@ and typeE (e: E) : E =
             try typeAt e finally (line <- fst saved; col <- snd saved)
         | None -> typeAt e
 
+/// e with a query (Unknowns.fs) at its head as the filter it stands for, and the statements to run first. The head is
+/// e itself or its first operand's (`#(query)`, `(query){f}.take:2`, `(query)@0`), which is evaluated before the rest
+/// of e: the loops below then fuse a query like a handwritten filter.
+and private expandQuery (e: E) : S list * E =
+    let head x (put: E -> K) =
+        let pre, y = expandQuery x
+        pre, (if obj.ReferenceEquals(x, y) then e else Desugar.rebuild e (put y))
+    if e.t <> TUnk then [], e else
+    match Unknowns.query undefined typeE e, e.k with
+    | Some found, _ -> found
+    | _, Iter it -> head it.src (fun src -> Iter { it with src = src })
+    | _, Call(f, x :: args) -> head x (fun x -> Call(f, x :: args))
+    | _, Index(x, i) -> head x (fun x -> Index(x, i))
+    | _ -> [], e
+
 and private typeAt (e: E) : E =
+        let pre, q = expandQuery e
+        if not (obj.ReferenceEquals(q, e)) then typeE (if pre.IsEmpty then q else mk (Seq(pre, q))) else
+        Unknowns.rejectMisuse undefined e
         match e.k with
         | Int _ -> typed e.k TInt
         | Float _ -> typed e.k TFloat
@@ -547,7 +570,7 @@ and private typeAt (e: E) : E =
             | Some(id, _, args) -> typeE (mk (Seq([ Assign(m, mk (Call("%lazy", mk (Int(int64 id)) :: args @ [ mk (Var sink) ]))) ], mk (Int 0L))))
             | None when (genCall e).IsSome ->
                 let f, args = (genCall e).Value
-                typeE (mk (Seq([ Assign(m, mk (Call(f, args @ [ mk (Var sink) ]))) ], mk (Int 0L))))
+                typeE (mk (Seq([ Assign(m, mk (Call("%gen", mk (Str f) :: args @ [ mk (Var sink) ]))) ], mk (Int 0L))))
             | None ->
                 let h = chainSrc e
                 let th = typeE h
@@ -558,6 +581,7 @@ and private typeAt (e: E) : E =
                     typeE (mk (Iter(newIter IEach e (fun el -> [ Do(mk (Call("%while", [ mk (Var m) ]))); send el ]))))
                 | _ -> typeE (mk (Seq([ send e ], mk (Int 0L))))
         | Call("%lazy", { k = Int id } :: args) -> userCall (lazySink (int id) (args.Length - 1)) (List.map (typeE >> own) args)
+        | Call("%gen", { k = Str f } :: args) -> builtin f (List.map (typeE >> noVoid) args) // the stdlib generator f, also when the user has an f; with its sink, or without (an array)
         | Call("%foldmore", [ { k = Str op }; acc ]) ->
             // Lower.iter fed by a `lazy` call: a fold of bools wants more until the first T (`|`) / F (`&`)
             let acc = typeE acc
@@ -654,7 +678,7 @@ and private typeIterInto0 (toSet: bool) (it: Iter) (limit: E option) (count: boo
             // a generator takes the sink as its last argument; the stand-in source only says "an array" (the sink's
             // parameter gets the element type when the call is typed)
             let args = args |> List.map (typeE >> own)
-            Some(typed (Arr []) (TArr(newHole ())), Some(fun fn -> mk (Call(f, args @ [ fn ]))))
+            Some(typed (Arr []) (TArr(newHole ())), Some(fun fn -> mk (Call("%gen", mk (Str f) :: args @ [ fn ]))))
         | _ -> None
     let feed = lazySrc |> Option.bind snd
     let src = match lazySrc with Some(plain, _) -> plain | None -> typeE stages.Head.src
@@ -830,6 +854,18 @@ and private builtin name (args: E list) : E =
         else err ($"!{{..}} negates a block that must return bool, but this one returns {showT x.t}")
     | "len", [ { k = Call("range", [ a; b ]) } ] -> stdCall "abs" [ typed (Bin("-", b, a)) TInt ] // no array: #(lo..hi)
     | "len", [ x ] -> (elemOf x |> ignore; call TInt)
+    | "has", [ { k = Call("range", [ a; b ]) }; x ] -> // x in lo..hi (hi..lo counts down): no array
+        let lo, hi, t = Desugar.fresh "lo", Desugar.fresh "hi", Desugar.fresh "t"
+        let v n = mk (Var n)
+        let within a b c d = mk (Bin("&", mk (Bin("<=", v a, v b)), mk (Bin("<", v c, v d))))
+        typeE (mk (Seq([ Assign(lo, a); Assign(hi, b); Assign(t, conv x TInt) ], mk (Bin("|", within lo t t hi, within t lo hi t)))))
+    | "%hasindex", [ c; i; { k = Bool fromEnd } ] -> // can c@i be read, with i < 0 counting from the end or not (Unknowns.fs)?
+        match resolve c.t with
+        | TMap _ -> builtin "has" [ c; i ]
+        | TArr _ | TStr | TQ _ | TPQ _ ->
+            let n = builtin "len" [ c ]
+            builtin "has" [ builtin "range" [ (if fromEnd then builtin "neg" [ n ] else typed (Int 0L) TInt); n ]; i ]
+        | _ -> typed (Bool true) TBool // a tuple's index is checked by its type
     | "has", [ c; x ] when (match resolve c.t with TTree _ -> true | _ -> false) -> treeOp "bthas" c x
     | "has", [ c; x ] -> typed (Call("has", [ c; conv x (elemOf c) ])) TBool
     | "range", [ a; b ] -> typed (Call("range", [ bound a; bound b ])) (TArr TInt)
@@ -943,7 +979,7 @@ and private stdCall name (args: E list) : E =
     // a generator called without its sink: the identity map over it, whose loop (a stream source, see genCall) pushes each element
     if candidates.IsEmpty && Stdlib.overloads name |> List.exists (fun sg -> Stdlib.isGen sg && Stdlib.arity sg = args.Length) then
         let el = Desugar.fresh "_"
-        typeE (mk (Iter { kind = IMap; src = mk (Call(name, args)); el = el; ix = Desugar.fresh "@"; acc = Desugar.fresh "$"; body = [ Do(mk (Var el)) ]; post = [] }))
+        typeE (mk (Iter { kind = IMap; src = mk (Call("%gen", mk (Str name) :: args)); el = el; ix = Desugar.fresh "@"; acc = Desugar.fresh "$"; body = [ Do(mk (Var el)) ]; post = [] }))
     else
     if candidates.IsEmpty then err ($"{name}: no overload takes {args.Length} argument(s)")
     // no overload fits: list them all, e.g. "max takes (T,T), [T] or BT T, not str"
@@ -1016,7 +1052,7 @@ and private lazyArgs (x: E) =
         withChainSrc x call, (match resolve (typeE call).t with TArr _ -> true | _ -> false)
     | None ->
         match genCall h with
-        | Some(_, args) -> withChainSrc x { h with k = Call((match h.k with Call(n, _) -> n | _ -> ""), args |> List.map (typeE >> own)) }, true
+        | Some(f, args) -> withChainSrc x { h with k = Call("%gen", mk (Str f) :: (args |> List.map (typeE >> own))) }, true
         | None -> x, false
 
 /// The sink-passing version of `lazy` function `id` called with n arguments: one more parameter, the sink block.
@@ -1150,6 +1186,7 @@ and private typeStmt (s: S) : S =
         let c = conv (typeE c) TBool
         While(c, typeStmts body)
     | SetIdx(x, i, value) ->
+        Unknowns.rejectAssign undefined x i
         let x = typeE x
         let i, value = typeE i, typeE value
         match resolve x.t with

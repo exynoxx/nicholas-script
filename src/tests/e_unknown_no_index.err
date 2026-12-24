@@ -1,0 +1,3 @@
+2:10: error: undefined variable 'k': as an unknown it must index something in the test, as in x@k > 3
+2 | println: k > 3
+  |          ^

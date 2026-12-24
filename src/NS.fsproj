@@ -22,6 +22,7 @@
     <Compile Include="Core.fs" />
     <Compile Include="Desugar.fs" />
     <Compile Include="Lower.fs" />
+    <Compile Include="Unknowns.fs" />
     <Compile Include="Typer.fs" />
     <Compile Include="Opt.fs" />
     <Compile Include="Repr.fs" />

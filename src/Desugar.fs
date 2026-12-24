@@ -333,7 +333,10 @@ and private stmt1 env (s: Stmt) : S list =
           Assign(kv, ex k)
           Do(mk (If(mk (Call("has", [ mk (Var m); mk (Var kv) ])), mk (Int 0L), mk (Seq([ SetIdx(mk (Var m), mk (Var kv), ex v) ], mk (Int 0L)))))) ]
     | SCompound("??", _, _) -> fail line "??= inserts into a map: m@k ??= v or m ??= (k, v)"
-    | SCompound(op, lv, e) -> assign lv (mk (Bin(op, ex lv, ex e)))
+    | SCompound(op, lv, e) ->
+        // `ok |= x@i > 3`: the right side is a query by itself (Unknowns.fs), ok isn't part of its test
+        let v = ex e
+        assign lv (mk (Bin(op, ex lv, (if isTest v then mk (Seq([], v)) else v))))
 
 /// Debug mode: after every assignment to a user variable, `println:"line: x = "+x`.
 let rec private debugE (e: E) : E =
@@ -401,6 +404,20 @@ let mapS (f: E -> E) (fs: S list -> S list) (s: S) : S =
     | Do e -> Do(f e)
     | Line _ -> s
 
+/// Every variable e reads, blocks included (`i` in an iteration block is the block's index, not a variable).
+let reads (e: E) : string list =
+    let found = ResizeArray<string>()
+    let rec go (e: E) =
+        match e.k with
+        | Var n -> found.Add n; e
+        | Call("i|", _) -> e
+        | _ -> mapE go (List.map goS) e
+    and goS s = mapS go (List.map goS) s
+    go e |> ignore
+    List.ofSeq found
+
+let isLetter (n: string) = n.Length = 1 && System.Char.IsLetter n.[0]
+
 /// `a = lo..hi` never builds the array when `a` is assigned once and only iterated (`a{…}`, `#a[…]`, `a/+`) or counted (`#a`):
 /// the bounds go to temps and each `a` source becomes the range again, which Lower loops over as a counter.
 let private inlineRanges (prog: S list) : S list =
@@ -448,11 +465,11 @@ let private inlineRanges (prog: S list) : S list =
     rwSS prog
 
 /// Calls fe on every expression and fs on every statement nested in ss / e.
-let rec private visitSS (fe: E -> unit) (fs: S -> unit) (ss: S list) =
+let rec visitSS (fe: E -> unit) (fs: S -> unit) (ss: S list) =
     for s in ss do
         fs s
         mapS (visitE fe fs) (fun b -> visitSS fe fs b; b) s |> ignore
-and private visitE fe fs (e: E) : E =
+and visitE fe fs (e: E) : E =
     fe e
     mapE (visitE fe fs) (fun b -> visitSS fe fs b; b) e
 
@@ -501,6 +518,11 @@ let private fuseChains (prog: S list) : S list =
                     | _ -> ())
                 (fun s -> match target s with Some n when fv.Contains n -> ok <- false | _ -> ()) [ s ]
         ok
+    // does an index in e read a letter? Then e may be a query (Unknowns.fs; only the typer knows), which becomes a loop
+    let ranges (e: E) =
+        let mutable found = false
+        visitE (fun x -> match x.k with Index(_, i) when reads i |> List.exists isLetter -> found <- true | _ -> ()) ignore e |> ignore
+        found
     // replaces the one `a` in s if it is evaluated once (not in a loop body, a block or match arms) and not
     // written through (`a@0 = 5` must not write into the chain's source)
     let subst (a: string) (chain: E) (s: S) =
@@ -511,6 +533,7 @@ let private fuseChains (prog: S list) : S list =
             | Iter it -> rebuild x (Iter { it with src = e it.src })
             | MatchOn(sub, t, arms, f) -> rebuild x (MatchOn(e sub, t, arms, f))
             | Fn _ -> x
+            | _ when isTest x && ranges x -> x
             | _ -> mapE e ss x
         and st s =
             match s with
