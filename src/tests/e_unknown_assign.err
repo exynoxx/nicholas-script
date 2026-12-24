@@ -1,0 +1,3 @@
+2:3: error: undefined variable 'i': this assigns, and an unknown can only be asked about; (x@i = v) in parentheses gives where they are equal
+2 | x@i = y@i
+  |   ^

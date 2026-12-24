@@ -142,6 +142,9 @@ let private lookup (name: string) =
         Some u
     | None -> None
 
+/// Has `name` no variable here (so a letter may be an unknown, see Unknowns.fs)?
+let private undefined name = (lookup name).IsNone
+
 /// `f:args` with f a `lazy` function: Some(block id, f, args).
 let private lazyCall (e: E) =
     match e.k with
@@ -353,7 +356,29 @@ and typeE (e: E) : E =
             try typeAt e finally (line <- fst saved; col <- snd saved)
         | None -> typeAt e
 
+/// e with a query (Unknowns.fs) at its head, e itself or the source of its chain, as the filter it stands for, so the
+/// loops below fuse it like a handwritten one; and the statements to run first.
+and private expandQuery (e: E) : S list * E =
+    match e.k with
+    | _ when e.t <> TUnk -> [], e
+    | Iter it ->
+        let pre, src = expandQuery it.src
+        pre, (if obj.ReferenceEquals(src, it.src) then e else Desugar.rebuild e (Iter { it with src = src }))
+    | _ -> Unknowns.query undefined typeE e |> Option.defaultValue ([], e)
+
 and private typeAt (e: E) : E =
+        let pre, q =
+            match expandQuery e, e.k with
+            // `#(query)`, `(query){f}.take:2`, `(query)@0`: the first operand, evaluated before anything else of e
+            | (_, q), Call(f, x :: args) when obj.ReferenceEquals(q, e) ->
+                let pre, src = expandQuery x
+                pre, (if obj.ReferenceEquals(src, x) then e else Desugar.rebuild e (Call(f, src :: args)))
+            | (_, q), Index(x, i) when obj.ReferenceEquals(q, e) ->
+                let pre, src = expandQuery x
+                pre, (if obj.ReferenceEquals(src, x) then e else Desugar.rebuild e (Index(src, i)))
+            | r, _ -> r
+        if not (obj.ReferenceEquals(q, e)) then typeE (if pre.IsEmpty then q else mk (Seq(pre, q))) else
+        Unknowns.rejectMisuse undefined e
         match e.k with
         | Int _ -> typed e.k TInt
         | Float _ -> typed e.k TFloat
@@ -818,6 +843,16 @@ and private builtin name (args: E list) : E =
         else err ($"!{{..}} negates a block that must return bool, but this one returns {showT x.t}")
     | "len", [ { k = Call("range", [ a; b ]) } ] -> stdCall "abs" [ typed (Bin("-", b, a)) TInt ] // no array: #(lo..hi)
     | "len", [ x ] -> (elemOf x |> ignore; call TInt)
+    | "has", [ { k = Call("range", [ a; b ]) }; x ] -> // x in lo..hi (hi..lo counts down): no array
+        let lo, hi, t = Desugar.fresh "lo", Desugar.fresh "hi", Desugar.fresh "t"
+        let v n = mk (Var n)
+        let within a b c d = mk (Bin("&", mk (Bin("<=", v a, v b)), mk (Bin("<", v c, v d))))
+        typeE (mk (Seq([ Assign(lo, a); Assign(hi, b); Assign(t, conv x TInt) ], mk (Bin("|", within lo t t hi, within t lo hi t)))))
+    | "%hasindex", [ c; i ] -> // does c@i exist, counting from the start (Unknowns.fs)
+        match resolve c.t with
+        | TMap _ -> builtin "has" [ c; i ]
+        | TArr _ | TStr -> builtin "has" [ builtin "range" [ typed (Int 0L) TInt; builtin "len" [ c ] ]; i ]
+        | _ -> err (Unknowns.notRanged (showVal c))
     | "has", [ c; x ] when (match resolve c.t with TTree _ -> true | _ -> false) -> treeOp "bthas" c x
     | "has", [ c; x ] -> typed (Call("has", [ c; conv x (elemOf c) ])) TBool
     | "range", [ a; b ] -> typed (Call("range", [ bound a; bound b ])) (TArr TInt)
@@ -1138,6 +1173,7 @@ and private typeStmt (s: S) : S =
         let c = conv (typeE c) TBool
         While(c, typeStmts body)
     | SetIdx(x, i, value) ->
+        Unknowns.rejectAssign undefined x i
         let x = typeE x
         let i, value = typeE i, typeE value
         match resolve x.t with

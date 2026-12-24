@@ -1,0 +1,3 @@
+2:12: error: undefined variable 'idx'
+2 | println: x@idx > 3
+  |            ^

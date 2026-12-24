@@ -1,0 +1,3 @@
+2:12: error: undefined variable 'i': as an unknown it needs a test, as in x@i > 3, and exists only inside that test
+2 | println: x@i * y@i
+  |            ^

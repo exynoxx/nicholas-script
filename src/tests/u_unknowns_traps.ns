@@ -1,0 +1,20 @@
+# what is not a query, or not the one it looks like
+x = [3,5,4,4,1,6]
+# i in a block is the block's index
+println: x{x@i > 3}
+# a test in a block is a query of its own: any x@k equal to _ keeps _
+println: #x[_ = x@k]
+# unless k ranges outside the block already: the positions of duplicates
+println: x@k > 0 & #x[_ = x@k] > 1
+# ! negates the test: "some element is not > 9", not "none is"
+println: !(x@i > 9) ? "yes" : "no"
+println: #(x@i > 9) = 0
+# an index out of range skips i for the whole query, so 0 is not here
+println: i = 0 | x@(i-1) < x@i
+# a letter with a value is a variable, also one assigned in the test
+println: x@(z := 1) > 3
+i = 1
+println: x@i > 3
+# ranges: `in` counts both ways
+println: [0,1,5,9,10]{_ in 1..10}
+println: [0,1,5,9,10]{_ in 10..1}

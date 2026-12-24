@@ -1,0 +1,57 @@
+# an undefined letter in an index ranges over what it indexes; the test gives the indexes where it holds
+x = [3,5,4,4,1,6]; y = [3,2,4,4,9]; b = [T,F,T]
+g = [[1,2,3],[4,5,6],[7,8,9]]; s = "hello"
+m = ["a"->1, "b"->5]; m2 = ["b"->5, "c"->0]
+println: x@i = y@i
+println: x@i > x@(i+1)
+println: x@(i-1) < x@i & x@i > x@(i+1)
+println: x@i > 3 & x@i < 6
+println: x@i > 3 | i = 0
+println: x@i > i
+println: x@i in y
+println: !(x@i in y)
+println: x@i+y@i > 7
+println: !b@i
+println: b@i & x@i > 3
+println: m@k > 3
+println: m@k = m2@k
+println: g@i@0 > 3
+println: g@0@i > 1
+println: g@i@i > 1
+println: g@(i+1)@i > 4
+println: g@i/+ > 10
+println: g@i = [4,5,6]
+println: s@i = "l"
+println: s@i = s@(i+1)
+println: (x.sort)@i > 3
+println: x@%i > x@%(i+1)
+println: x@(x@i) > 3
+r = x@i > 3
+println: r
+println: "drops {x@i > x@(i+1)}"
+
+# the result is an ordinary array; as a condition: is there any?
+println: #(x@i > 3)
+println: (x@i > 3){x@_}
+println: (x@i > 3)/+
+println: 5 in (x@i > 3)
+println: x@i > 9 ? "some" : "none"
+f a = { a@i > 5 => "big"; "small" }
+println: f: x
+println: f: y{%5}
+x@i > x@(i+1) ~{ j = (x@k > x@(k+1))@0; x@j, x@(j+1) = x@(j+1), x@j }
+println: x
+
+# in functions, for an array and a map; in blocks with a letter other than i
+f1 a c = #(a@i = c@i)
+println: f1: "abca", "abda"
+over a n = a@k > n
+println: over: y, 3
+println: over: m, 3
+println: g{_@k > 2}
+println: g{r = _; #(r@k > y@k)}
+
+# nothing to range over, nothing in range
+e = [0][>5]
+println: e@i > 3
+println: #(x@(i+9) > 3)
