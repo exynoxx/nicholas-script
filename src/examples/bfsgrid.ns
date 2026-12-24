@@ -8,5 +8,5 @@ f = {i = find:z,_; (i/w,i%w)}
 s = f:"S"; e = f:"E"
 d = [s->0]; q = Q[s]
 q{p = _; (nb4:p,w,h)[!(d@?_) & (g@_1)@_2!="#"]{d@_ = d@p+1; q+=_}}
-println:d@?e ? "shortest S->E: {d@e}" : "unreachable"
+println: d@?e ? "shortest S->E: {d@e}" : "unreachable"
 println:"reachable cells: {#d}"

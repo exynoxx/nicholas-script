@@ -1,7 +1,7 @@
 # ?? stmt: skip a statement that fails at runtime
 m = ["a"->1, "b"->2]
-?? println:m@"a" + m@"b"
-?? println:m@"a" + m@"zz"
+?? println: m@"a" + m@"b"
+?? println: m@"a" + m@"zz"
 out = [->]
 ?? out@"x" = m@"a" + m@"b"
 ?? out@"y" = m@"a" + m@"q"

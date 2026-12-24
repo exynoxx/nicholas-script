@@ -19,7 +19,7 @@ println:hits:[3,1,2,3],3,0
 println:hits:[5,4],0,0
 # redundant pure call: the second weight:w reads a
 a = weight:w
-c = weight:w + 1
+c = weight: w + 1
 println:a+c
 # dead pure call
 unused = weight:w

@@ -1,2 +1,2 @@
 f = {_+1}
-println:f -1
+println: f -1

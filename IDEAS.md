@@ -41,7 +41,7 @@ Stars rate how new the idea is; cost is the rough implementation effort.
 | 15 | Grid helpers | reduced to `nb4`/`nb8` on tuples (no grid type) | ★ | — |
 | 16 | Goal-directed evaluation | Icon/Verse-style backtracking over ranges, compiled to loops | ★★★ | high |
 | 17 | Assign to a filter | `xs[<0] = 0`, `xs[>9] -= 10`: writes back to the matching elements | ★★ | low–medium |
-| 18 | Spacing is precedence | `a+b * c` = `(a+b)*c`; `fib:n-1 + fib:n-2`; needs a formatter to migrate old code | ★★★ | medium |
+| 18 | Spacing is precedence | `a+b * c` = `(a+b)*c`; `fib:n-1 + fib:n-2`; **done** (SPEC §3), also ends an unspaced call: `f:a + b` = `(f:a) + b`; no formatter needed (0 of 303 programs changed by the operators, 16 by the calls, 15 of those a compile error) | ★★★ | medium |
 | 19 | Unknowns | an undefined letter ranges over what it indexes: `x@i = y@i` where two arrays agree, `x@i > x@(i+1)` every drop, `m@k > 3` keys with a value over 3, `n@(w@i) += 1` word count; several unknowns would cover 5 | ★★★ | medium for one, high for several |
 | 20 | Columns | `e(u,v,w) = [(0,1,4),…]` names the tuple parts in every block over `e`: `e[u=0]{w}/+`; compile time only. **Done**, see SPEC "Columns" | ★★ | medium |
 | 21 | Gap operators | an operator alone in a block goes between neighbours: `xs{<}.all` sorted, `xs{=}.any`, `xs{,}` pairs | ★★ | low |
@@ -180,7 +180,7 @@ Materializing = a sink that appends.
 - `.any`/`.all` on a lazy result of non-bool/int/float elements compiles instead of erroring.
 - The plain version of `f` is still compiled at streaming call sites (dead code).
 - Side effects interleave and the producer stops early: removing `lazy` keeps results, not effect order.
-- Precedence: `(i+1..xs)` is `i + (1..xs)`; `walk:a ++ b` puts `++` in the argument.
+- Precedence: `(i+1..xs)` is `i + (1..xs)`; `walk: a ++ b` puts `++` in the argument (`walk:a ++ b` doesn't).
 - `e_lazy_nested` error has no caret column (raised by the typer).
 
 ## Work

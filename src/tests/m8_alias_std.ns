@@ -12,4 +12,4 @@ println:top:[2,5]
 println:[[1,2],[7,3]]{m}
 u = upper
 upper = "x"
-println:"ab".u + upper
+println: "ab".u + upper

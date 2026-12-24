@@ -16,4 +16,4 @@ println:%[7]
 w = set:split:"a b a c"," "
 println:#w
 e = %[]
-println:e ? "full" : "empty"
+println: e ? "full" : "empty"
