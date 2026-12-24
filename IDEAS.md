@@ -8,10 +8,10 @@ Language ideas for NS, with status. The `fix` design further down is the main pr
 |---|---|
 | `x'` previous-iteration value | done (`f5aed31`) |
 | Draining map over `Q`/`PQ` (`@` = priority) | done (`477c161`) |
-| `nb4` / `nb8` tuple neighbours | in progress |
+| `nb4` / `nb8` tuple neighbours | done |
 | `ns explain` ungolfer | removed |
 | `fix` | designed, see below |
-| Early-stopping endings `chain@k`, `.one` | done (uncommitted) |
+| Early-stopping endings `chain@k`, `.one` | done |
 | `lazy` functions | done (no infinite sources) |
 | Assignment in a statement ternary; comparison as a filter's predicate | **done** as `:=` (`c ? x := 1`) + filter predicate compares |
 | Spacing is precedence `a+b * c` (18) | done, `ns -s` turns it off |
